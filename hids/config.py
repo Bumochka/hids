@@ -15,11 +15,16 @@ class AgentConfig:
     """Validated settings from the [agent] table."""
 
     interval_seconds: int
+    log_level: str = "INFO"
 
     def __post_init__(self) -> None:
         # bool is a subclass of int, but TOML booleans are not intervals.
         if type(self.interval_seconds) is not int or self.interval_seconds < 1:
             raise ConfigError("agent.interval_seconds должен быть целым числом больше нуля")
+        if self.log_level not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
+            raise ConfigError(
+                "agent.log_level должен быть DEBUG, INFO, WARNING, ERROR или CRITICAL"
+            )
 
 
 def load_config(path: str | Path) -> dict[str, Any]:
@@ -49,9 +54,9 @@ def validate_config(data: dict[str, Any]) -> AgentConfig:
         raise ConfigError("Ожидалась таблица [agent]")
 
     for key in agent:
-        if key != "interval_seconds":
+        if key not in ("interval_seconds", "log_level"):
             raise ConfigError(f"Неизвестный параметр: agent.{key}")
     if "interval_seconds" not in agent:
         raise ConfigError("Отсутствует обязательный параметр agent.interval_seconds")
 
-    return AgentConfig(interval_seconds=agent["interval_seconds"])
+    return AgentConfig(**agent)

@@ -3,7 +3,8 @@
 Учебный проект лёгкого агента обнаружения вторжений на хосте.
 Целевая среда разработки и проверки — Ubuntu в WSL2.
 
-Сейчас доступны загрузка и проверка конфигурации. Запуск агента и сборка библиотек появятся
+Сейчас доступны загрузка и проверка конфигурации, а также служебное логирование.
+Запуск агента и сборка библиотек появятся
 на следующих этапах.
 
 ## Архитектура
@@ -36,6 +37,24 @@ Python будет управлять запуском агента, читать
 ```bash
 python3 -c 'from hids.config import load_config, validate_config; print(validate_config(load_config("config/hids.toml")))'
 python3 -m unittest discover -s tests -v
+```
+
+## Служебные сообщения
+
+В секции `[agent]` параметр `log_level` задаёт минимальный уровень сообщений.
+Допустимы `DEBUG`, `INFO` (по умолчанию), `WARNING`, `ERROR` и `CRITICAL`.
+Логгер `hids` и его дочерние логгеры пишут в `stderr`. Время указано в UTC.
+
+```bash
+python3 - <<'PY'
+from hids.config import load_config, validate_config
+from hids.logging_setup import setup_logging
+
+config = validate_config(load_config("config/hids.toml"))
+logger = setup_logging(config)
+logger.debug("Конфигурация загружена")
+logger.info("Интервал проверок %d с", config.interval_seconds)
+PY
 ```
 
 ## Проверка каркаса

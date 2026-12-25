@@ -44,6 +44,20 @@ class LoadConfigTests(unittest.TestCase):
 
 
 class ValidateConfigTests(unittest.TestCase):
+    def test_log_level(self):
+        agent = {"interval_seconds": 10}
+        self.assertEqual(validate_config({"agent": agent}).log_level, "INFO")
+        for level in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
+            with self.subTest(level=level):
+                config = validate_config({"agent": {**agent, "log_level": level}})
+                self.assertEqual(config.log_level, level)
+
+    def test_invalid_log_levels(self):
+        for level in ("debug", "VERBOSE", 10, True, []):
+            with self.subTest(level=level):
+                with self.assertRaisesRegex(ConfigError, r"agent\.log_level"):
+                    validate_config({"agent": {"interval_seconds": 10, "log_level": level}})
+
     def test_example_config(self):
         path = Path(__file__).resolve().parents[1] / "config" / "hids.toml"
         config = validate_config(load_config(path))
