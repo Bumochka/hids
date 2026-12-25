@@ -11,6 +11,13 @@ class ConfigError(Exception):
     """The configuration could not be read, parsed or validated."""
 
 
+def _validate_linux_path(path: Path, field: str) -> None:
+    if not isinstance(path, Path) or path.root != "/":
+        raise ConfigError(f"{field} должен быть абсолютным путём Linux")
+    if ".." in path.parts or "\x00" in str(path):
+        raise ConfigError(f"{field} содержит '..' или нулевой байт")
+
+
 @dataclass(frozen=True)
 class FimConfig:
     """Linux paths selected for file integrity monitoring."""
@@ -28,10 +35,7 @@ class FimConfig:
                 raise ConfigError(f"fim.{key} должен быть кортежем путей")
             for index, path in enumerate(paths):
                 field = f"fim.{key}[{index}]"
-                if not isinstance(path, Path) or path.root != "/":
-                    raise ConfigError(f"{field} должен быть абсолютным путём Linux")
-                if ".." in path.parts or "\x00" in str(path):
-                    raise ConfigError(f"{field} содержит '..' или нулевой байт")
+                _validate_linux_path(path, field)
                 if path in seen:
                     raise ConfigError(f"{field} повторяет путь {path}")
                 seen.add(path)
@@ -65,16 +69,50 @@ def _validate_fim(section: Any) -> FimConfig:
 
 
 @dataclass(frozen=True)
+class LogsConfig:
+    """Authentication log and failed-login detection settings."""
+
+    auth_log: Path
+    threshold: int = 5
+    window_seconds: int = 60
+
+    def __post_init__(self) -> None:
+        _validate_linux_path(self.auth_log, "logs.auth_log")
+        if not self.auth_log.name:
+            raise ConfigError("logs.auth_log должен указывать на файл")
+        for key in ("threshold", "window_seconds"):
+            value = getattr(self, key)
+            if type(value) is not int or value < 1:
+                raise ConfigError(f"logs.{key} должен быть целым числом больше нуля")
+
+
+def _validate_logs(section: Any) -> LogsConfig:
+    if not isinstance(section, dict):
+        raise ConfigError("Ожидалась таблица [logs]")
+    for key in section:
+        if key not in ("auth_log", "threshold", "window_seconds"):
+            raise ConfigError(f"Неизвестный параметр: logs.{key}")
+    options = section.copy()
+    path = options.pop("auth_log", None)
+    if not isinstance(path, str) or not path.strip() or path.endswith(("/", "/.")):
+        raise ConfigError("logs.auth_log должен содержать путь к файлу журнала")
+    return LogsConfig(auth_log=Path(path), **options)
+
+
+@dataclass(frozen=True)
 class AgentConfig:
     """Validated agent settings and optional detector configuration."""
 
     interval_seconds: int
     log_level: str = "INFO"
     fim: FimConfig | None = None
+    logs: LogsConfig | None = None
 
     def __post_init__(self) -> None:
         if self.fim is not None and not isinstance(self.fim, FimConfig):
             raise ConfigError("Ожидался объект FimConfig для секции [fim]")
+        if self.logs is not None and not isinstance(self.logs, LogsConfig):
+            raise ConfigError("Ожидался объект LogsConfig для секции [logs]")
         # bool is a subclass of int, but TOML booleans are not intervals.
         if type(self.interval_seconds) is not int or self.interval_seconds < 1:
             raise ConfigError("agent.interval_seconds должен быть целым числом больше нуля")
@@ -103,7 +141,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
 def validate_config(data: dict[str, Any]) -> AgentConfig:
     """Validate a parsed TOML document and return immutable agent settings."""
     for key in data:
-        if key not in ("agent", "fim"):
+        if key not in ("agent", "fim", "logs"):
             raise ConfigError(f"Неизвестный ключ верхнего уровня: {key}")
 
     if "agent" not in data:
@@ -119,4 +157,5 @@ def validate_config(data: dict[str, Any]) -> AgentConfig:
         raise ConfigError("Отсутствует обязательный параметр agent.interval_seconds")
 
     fim = _validate_fim(data["fim"]) if "fim" in data else None
-    return AgentConfig(**agent, fim=fim)
+    logs = _validate_logs(data["logs"]) if "logs" in data else None
+    return AgentConfig(**agent, fim=fim, logs=logs)

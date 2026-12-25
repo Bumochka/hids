@@ -9,3 +9,10 @@ log_level = "INFO"
 files = ["/tmp/hids-demo/settings.conf"]
 directories = ["/tmp/hids-demo/watched"]
 recursive = false
+
+[logs]
+# Тестовый журнал для Ubuntu WSL2.
+auth_log = "/tmp/hids-logs/auth.log"
+# Порог неудачных входов за указанное окно времени.
+threshold = 5
+window_seconds = 60
