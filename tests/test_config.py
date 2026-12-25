@@ -2,6 +2,7 @@ import unittest
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import TIMEOUT_MAX
 
 from hids.config import AgentConfig, ConfigError, load_config, validate_config
 
@@ -44,6 +45,10 @@ class LoadConfigTests(unittest.TestCase):
 
 
 class ValidateConfigTests(unittest.TestCase):
+    def test_interval_must_fit_runner_wait(self):
+        with self.assertRaisesRegex(ConfigError, "interval_seconds"):
+            AgentConfig(int(TIMEOUT_MAX) + 1)
+
     def test_log_level(self):
         agent = {"interval_seconds": 10}
         self.assertEqual(validate_config({"agent": agent}).log_level, "INFO")

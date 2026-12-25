@@ -3,6 +3,7 @@
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from threading import TIMEOUT_MAX
 from typing import Any
 
 
@@ -21,6 +22,8 @@ class AgentConfig:
         # bool is a subclass of int, but TOML booleans are not intervals.
         if type(self.interval_seconds) is not int or self.interval_seconds < 1:
             raise ConfigError("agent.interval_seconds должен быть целым числом больше нуля")
+        if self.interval_seconds > TIMEOUT_MAX:
+            raise ConfigError(f"agent.interval_seconds превышает предел ожидания {int(TIMEOUT_MAX)} с")
         if self.log_level not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
             raise ConfigError(
                 "agent.log_level должен быть DEBUG, INFO, WARNING, ERROR или CRITICAL"
