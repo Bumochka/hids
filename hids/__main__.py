@@ -13,6 +13,7 @@ from hids.events import SecurityEvent
 from hids.fim.monitor import FimMonitor, initialize_baseline
 from hids.fim.storage import BaselineError
 from hids.logging_setup import setup_logging
+from hids.logs.monitor import SSHMonitor
 from hids.runner import AgentRunner, Check
 
 
@@ -58,6 +59,9 @@ def main() -> int:
         except (BaselineError, OSError) as exc:
             print(f"Ошибка FIM ({path}): {exc}", file=sys.stderr)
             return 1
+    if config.logs is not None:
+        checks["logs"] = SSHMonitor(config.logs).check
+
     runner = AgentRunner(config, checks, on_event=emit_event)
     shutdown_signal = None
 
