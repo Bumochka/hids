@@ -73,8 +73,7 @@ python3 -c 'from hids.config import load_config, validate_config; print(validate
 Ссылка в явно заданном пути, в том числе в родительском каталоге,
 считается ошибкой. Сканирование не является атомарным снимком файловой системы.
 
-Пример из корня проекта читает каталог `config`. Запись на диск и запуск
-сканера из Runner пока не реализованы.
+Пример из корня проекта читает каталог `config`. Runner пока не запускает сканер.
 
 ```bash
 python3 - <<'PY'
@@ -88,6 +87,40 @@ for path, digest in result.hashes.items():
 for path, error in result.errors.items():
     print("Ошибка", path, error)
 PY
+```
+
+## FIM — сохранение и загрузка эталона
+
+Модуль `hids.fim.storage` хранит JSON с полями `version` (1), `algorithm`
+(`sha256`) и `hashes` (абсолютный путь файла и его хеш). Выберите существующий
+доверенный каталог вне контролируемого дерева. В WSL для этого подходит
+закрытый каталог в домашней директории Ubuntu.
+
+`save_baseline(snapshot, path)` отклоняет снимок с ошибками сканирования.
+Полный пустой снимок допустим. Функция записывает временный файл в том же
+каталоге, вызывает `fsync` и атомарно заменяет целевой файл. Повторный вызов
+перезаписывает эталон. Сохраняйте его только после проверки исходного состояния.
+
+`load_baseline(path)` возвращает снимок без повторного чтения контролируемых
+файлов. Нарушение формата вызывает `BaselineError`, ошибки файловой системы
+передаются как `OSError`, включая `FileNotFoundError`. Проверка формата
+не обнаружит подмену одного корректно записанного хеша другим.
+
+Пример для Ubuntu из корня проекта использует отдельный временный каталог.
+
+```bash
+export FIM_DEMO_DIR="$(mktemp -d)"
+python3 - <<'PY'
+import os
+from pathlib import Path
+from hids.config import FimConfig
+from hids.fim.scanner import build_baseline
+from hids.fim.storage import save_baseline
+
+snapshot = build_baseline(FimConfig(files=(Path.cwd() / "config/hids.toml",)))
+save_baseline(snapshot, Path(os.environ["FIM_DEMO_DIR"]) / "baseline.json")
+PY
+python3 -c 'import sys; from hids.fim.storage import load_baseline; print(load_baseline(sys.argv[1]))' "$FIM_DEMO_DIR/baseline.json"
 ```
 
 ## FIM — вычисление SHA-256
