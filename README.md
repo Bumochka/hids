@@ -65,6 +65,7 @@ python3 -c 'from hids.config import load_config, validate_config; print(validate
 `build_baseline(config.fim)` принимает настроенный объект `FimConfig`.
 Он возвращает два доступных только для чтения отображения с ключами `Path`.
 В `hashes` находятся SHA-256 обычных файлов, в `errors` — описания ошибок.
+Множество `missing` выделяет среди ошибок пути с `FileNotFoundError`.
 Если есть ошибки, снимок неполный. Проверяйте их перед использованием
 снимка как эталона. Пустой доступный каталог не создаёт записей.
 
@@ -121,6 +122,50 @@ snapshot = build_baseline(FimConfig(files=(Path.cwd() / "config/hids.toml",)))
 save_baseline(snapshot, Path(os.environ["FIM_DEMO_DIR"]) / "baseline.json")
 PY
 python3 -c 'import sys; from hids.fim.storage import load_baseline; print(load_baseline(sys.argv[1]))' "$FIM_DEMO_DIR/baseline.json"
+```
+
+## FIM — сравнение снимков
+
+`compare_baselines(baseline, current)` возвращает список `SecurityEvent`
+в порядке путей. Используйте одинаковые цели и глубину обхода для обоих
+снимков. В JSON нет конфигурации, поэтому исключение пути из мониторинга
+может выглядеть как удаление. Эталон при сравнении остаётся прежним.
+
+| Событие | Уровень | Поля details |
+| --- | --- | --- |
+| `file_created` | LOW | `path`, `new_sha256` |
+| `file_modified` | HIGH | `path`, `old_sha256`, `new_sha256` |
+| `file_deleted` | HIGH | `path`, `old_sha256` |
+
+Сравнение учитывает только путь и содержимое обычного файла. Переименование
+даёт удаление и создание. Неполный эталон вызывает `BaselineError`.
+При ошибке чтения текущего файла или каталога сравнение пропускает вывод
+об удалении затронутых путей. Исключение — подтверждённое отсутствие
+(`FileNotFoundError`). Проверяйте `current.errors` отдельно от списка событий.
+
+Пример создаёт временные файлы в Ubuntu и удаляет их при выходе.
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from hids.config import FimConfig
+from hids.fim.diff import compare_baselines
+from hids.fim.scanner import build_baseline
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    config = FimConfig(directories=(root,))
+    (root / "a.txt").write_bytes(b"old")
+    (root / "b.txt").touch()
+    baseline = build_baseline(config)
+    (root / "a.txt").write_bytes(b"new")
+    (root / "b.txt").unlink()
+    (root / "c.txt").touch()
+    current = build_baseline(config)
+    for event in compare_baselines(baseline, current):
+        print(event.event_type, event.severity.value, event.details["path"])
+PY
 ```
 
 ## FIM — вычисление SHA-256

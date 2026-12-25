@@ -16,6 +16,8 @@ from hids.fim.hashing import sha256_file
 class Baseline:
     hashes: Mapping[Path, str]
     errors: Mapping[Path, str]
+    # Subset of errors where the OS confirmed that the path was absent.
+    missing: frozenset[Path] = frozenset()
 
 
 @contextmanager
@@ -42,9 +44,15 @@ def build_baseline(config: FimConfig) -> Baseline:
     """Hash regular files once per absolute path and report incomplete coverage."""
     hashes: dict[Path, str] = {}
     errors: dict[Path, str] = {}
+    missing: set[Path] = set()
     roots = set(config.directories)
     pending = list(config.directories)
     visited: set[Path] = set()
+
+    def record_error(path: Path, exc: OSError) -> None:
+        errors[path] = str(exc)
+        if isinstance(exc, FileNotFoundError):
+            missing.add(path)
 
     def record(path: Path, parent: int, *, explicit: bool) -> None:
         if path in hashes or path in roots:
@@ -59,14 +67,14 @@ def build_baseline(config: FimConfig) -> Baseline:
             elif config.recursive and stat.S_ISDIR(mode):
                 pending.append(path)
         except OSError as exc:
-            errors[path] = str(exc)
+            record_error(path, exc)
 
     for path in config.files:
         try:
             with _directory(path.parent) as parent:
                 record(path, parent, explicit=True)
         except OSError as exc:
-            errors[path] = str(exc)
+            record_error(path, exc)
 
     while pending:
         directory = pending.pop()
@@ -79,6 +87,6 @@ def build_baseline(config: FimConfig) -> Baseline:
                     for entry in entries:
                         record(directory / entry.name, fd, explicit=False)
         except OSError as exc:
-            errors[directory] = str(exc)
+            record_error(directory, exc)
 
-    return Baseline(MappingProxyType(hashes), MappingProxyType(errors))
+    return Baseline(MappingProxyType(hashes), MappingProxyType(errors), frozenset(missing))
