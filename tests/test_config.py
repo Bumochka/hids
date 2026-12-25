@@ -1,8 +1,9 @@
 import unittest
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from hids.config import ConfigError, load_config
+from hids.config import AgentConfig, ConfigError, load_config, validate_config
 
 
 class LoadConfigTests(unittest.TestCase):
@@ -40,3 +41,36 @@ class LoadConfigTests(unittest.TestCase):
         self.path.write_bytes(b"\xff")
         with self.assertRaisesRegex(ConfigError, "UTF-8"):
             load_config(self.path)
+
+
+class ValidateConfigTests(unittest.TestCase):
+    def test_example_config(self):
+        path = Path(__file__).resolve().parents[1] / "config" / "hids.toml"
+        config = validate_config(load_config(path))
+        self.assertIsInstance(config, AgentConfig)
+        self.assertGreater(config.interval_seconds, 0)
+
+    def test_minimum_interval_and_immutability(self):
+        config = validate_config({"agent": {"interval_seconds": 1}})
+        self.assertEqual(config.interval_seconds, 1)
+        with self.assertRaises(FrozenInstanceError):
+            config.interval_seconds = 0
+
+    def test_invalid_intervals(self):
+        for value in (0, -1, True, False, 1.0, "10", [], {}):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ConfigError, r"agent\.interval_seconds"):
+                    validate_config({"agent": {"interval_seconds": value}})
+
+    def test_invalid_structure(self):
+        cases = [
+            ({}, r"\[agent\]"),
+            ({"agent": "on"}, r"\[agent\]"),
+            ({"agent": {}}, r"agent\.interval_seconds"),
+            ({"agent": {"interval_seconds": 1}, "agnt": {}}, "agnt"),
+            ({"agent": {"interval_seconds": 1, "extra": 2}}, r"agent\.extra"),
+        ]
+        for data, message in cases:
+            with self.subTest(data=data):
+                with self.assertRaisesRegex(ConfigError, message):
+                    validate_config(data)
