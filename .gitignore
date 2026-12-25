@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.coverage
+
+# Native build outputs
+/build/
+*.o
+*.so
+
+# Local agent data
+/var/
+*.log
