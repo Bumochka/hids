@@ -11,6 +11,10 @@ logger = logging.getLogger(__name__)
 Check = Callable[[], Iterable[SecurityEvent]]
 
 
+class CheckError(Exception):
+    """Expected detector failure, possibly after delivering partial results."""
+
+
 class AgentRunner:
     def __init__(
         self,
@@ -44,6 +48,10 @@ class AgentRunner:
                 try:
                     event = next(events)
                 except StopIteration:
+                    break
+                except CheckError as exc:
+                    logger.error("Ошибка проверки %s: %s", name, exc)
+                    success = False
                     break
                 except Exception:
                     logger.exception("Ошибка проверки %s", name)

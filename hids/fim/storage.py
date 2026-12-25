@@ -32,8 +32,8 @@ def _check_entry(path: Path, digest: object) -> None:
         raise BaselineError(f"Некорректный SHA-256 для {path!r}")
 
 
-def save_baseline(baseline: Baseline, path: str | Path) -> None:
-    """Atomically replace a baseline in an existing trusted directory."""
+def save_baseline(baseline: Baseline, path: str | Path, *, overwrite: bool = True) -> None:
+    """Atomically publish a baseline in an existing trusted directory."""
     if baseline.errors:
         raise BaselineError("Нельзя сохранить неполный снимок с ошибками сканирования")
     hashes = {}
@@ -54,10 +54,13 @@ def save_baseline(baseline: Baseline, path: str | Path) -> None:
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary.name, path)
-    except BaseException:
+        if overwrite:
+            os.replace(temporary.name, path)
+        else:
+            # link fails atomically if another writer already published the file.
+            os.link(temporary.name, path)
+    finally:
         Path(temporary.name).unlink(missing_ok=True)
-        raise
 
 
 def _open_baseline(name: str, flags: int) -> int:

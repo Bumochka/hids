@@ -122,7 +122,10 @@ class CommandLineTests(unittest.TestCase):
         )
 
     def test_once_without_detectors(self):
-        result = self.run_cli()
+        directory = self.enterContext(TemporaryDirectory())
+        config = Path(directory) / "agent.toml"
+        config.write_text("[agent]\ninterval_seconds = 10\n", encoding="utf-8")
+        result = self.run_cli("--config", str(config))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Детекторы не подключены", result.stderr)
         self.assertEqual(result.stdout, "")

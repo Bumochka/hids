@@ -1,20 +1,32 @@
 """Run the agent in the foreground with python -m hids."""
 
 import argparse
+import json
 import signal
 import sys
 from contextlib import ExitStack
+from pathlib import Path
 from types import FrameType
 
 from hids.config import ConfigError, load_config, validate_config
+from hids.events import SecurityEvent
+from hids.fim.monitor import FimMonitor, initialize_baseline
+from hids.fim.storage import BaselineError
 from hids.logging_setup import setup_logging
 from hids.runner import AgentRunner, Check
+
+
+def emit_event(event: SecurityEvent) -> None:
+    print(json.dumps(event.to_dict(), ensure_ascii=False), flush=True)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Агент HIDS для Linux")
     parser.add_argument("--config", default="config/hids.toml", help="Путь к TOML-файлу")
-    parser.add_argument("--once", action="store_true", help="Выполнить один цикл и выйти")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--once", action="store_true", help="Выполнить один цикл и выйти")
+    mode.add_argument("--init-baseline", action="store_true", help="Создать эталон FIM и выйти")
+    parser.add_argument("--baseline", type=Path, help="Путь к эталону FIM")
     args = parser.parse_args()
 
     try:
@@ -25,7 +37,28 @@ def main() -> int:
 
     logger = setup_logging(config)
     checks: dict[str, Check] = {}
-    runner = AgentRunner(config, checks, on_event=print)
+    if config.fim is None:
+        if args.init_baseline or args.baseline is not None:
+            parser.error("Для работы с эталоном нужна секция [fim]")
+    else:
+        path = args.baseline or Path.home() / ".local/state/hids/baseline.json"
+        try:
+            if args.init_baseline:
+                count = initialize_baseline(config.fim, path)
+                logger.info("Создан эталон %s. Файлов: %d", path, count)
+                return 0
+            checks["fim"] = FimMonitor(config.fim, path).check
+            logger.info("FIM подключён. Эталон: %s", path)
+        except FileExistsError:
+            print(f"Эталон уже существует: {path}. Перезапись отменена", file=sys.stderr)
+            return 1
+        except FileNotFoundError as exc:
+            print(f"Ошибка FIM: {exc}. Для создания эталона используйте --init-baseline", file=sys.stderr)
+            return 1
+        except (BaselineError, OSError) as exc:
+            print(f"Ошибка FIM ({path}): {exc}", file=sys.stderr)
+            return 1
+    runner = AgentRunner(config, checks, on_event=emit_event)
     shutdown_signal = None
 
     def request_shutdown(signum: int, frame: FrameType | None) -> None:
