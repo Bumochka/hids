@@ -3,9 +3,8 @@
 Учебный проект лёгкого агента обнаружения вторжений на хосте.
 Целевая среда разработки и проверки — Ubuntu в WSL2.
 
-Сейчас доступны загрузка и проверка конфигурации, а также служебное логирование.
-Запуск агента и сборка библиотек появятся
-на следующих этапах.
+Сейчас доступны загрузка и проверка конфигурации, служебное логирование
+и единая модель события. Запуск агента и сборка библиотек появятся позднее.
 
 ## Архитектура
 
@@ -54,6 +53,37 @@ config = validate_config(load_config("config/hids.toml"))
 logger = setup_logging(config)
 logger.debug("Конфигурация загружена")
 logger.info("Интервал проверок %d с", config.interval_seconds)
+PY
+```
+
+## События безопасности
+
+Детектор создаёт `SecurityEvent` с именем источника (`source`), типом события
+(`event_type`), критичностью (`severity`) и описанием (`message`).
+Критичность задаётся через `Severity` и принимает значения `INFO`, `LOW`,
+`MEDIUM`, `HIGH` или `CRITICAL`. Настройка `log_level` относится только
+к служебным сообщениям.
+
+Поле `timestamp` фиксирует время создания события в UTC. Время исходной записи
+журнала может отличаться. Необязательное поле `details` хранит копию параметров
+со строковыми ключами и значениями типов `str`, `int` или `bool`.
+Метод `to_dict()` возвращает отдельный словарь для сериализации в JSON.
+
+Пример создаёт событие в памяти без обращения к файлу.
+
+```bash
+python3 - <<'PY'
+import json
+from hids.events import SecurityEvent, Severity
+
+event = SecurityEvent(
+    source="fim",
+    event_type="file_modified",
+    severity=Severity.HIGH,
+    message="Изменилось содержимое файла",
+    details={"path": "/tmp/hids-demo.txt"},
+)
+print(json.dumps(event.to_dict(), ensure_ascii=False, indent=2))
 PY
 ```
 
