@@ -54,11 +54,40 @@ recursive = false
 или между списками вызывает `ConfigError`.
 
 Валидатор возвращает кортежи объектов `Path`. Он не обращается к целям,
-поэтому создавать их для проверки конфигурации не требуется. Сканирование
-и проверка доступности появятся на следующем этапе.
+поэтому создавать их для проверки конфигурации не требуется.
 
 ```bash
 python3 -c 'from hids.config import load_config, validate_config; print(validate_config(load_config("config/hids.toml")).fim)'
+```
+
+## FIM — снимок в памяти
+
+`build_baseline(config.fim)` принимает настроенный объект `FimConfig`.
+Он возвращает два доступных только для чтения отображения с ключами `Path`.
+В `hashes` находятся SHA-256 обычных файлов, в `errors` — описания ошибок.
+Если есть ошибки, снимок неполный. Проверяйте их перед использованием
+снимка как эталона. Пустой доступный каталог не создаёт записей.
+
+Сканер учитывает скрытые файлы и хеширует каждый абсолютный путь один раз.
+При обходе он пропускает символические ссылки и специальные файлы.
+Ссылка в явно заданном пути, в том числе в родительском каталоге,
+считается ошибкой. Сканирование не является атомарным снимком файловой системы.
+
+Пример из корня проекта читает каталог `config`. Запись на диск и запуск
+сканера из Runner пока не реализованы.
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+from hids.config import FimConfig
+from hids.fim.scanner import build_baseline
+
+result = build_baseline(FimConfig(directories=(Path.cwd() / "config",)))
+for path, digest in result.hashes.items():
+    print(digest, path)
+for path, error in result.errors.items():
+    print("Ошибка", path, error)
+PY
 ```
 
 ## FIM — вычисление SHA-256
