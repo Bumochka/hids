@@ -212,8 +212,7 @@ sha256sum config/hids.toml
 
 Секция `[logs]` необязательна и работает независимо от `[fim]`.
 Без неё `config.logs` равен `None`. Сейчас агент проверяет настройки
-при загрузке. Чтение журнала из Runner и обнаружение неудачных входов
-появятся позднее.
+при загрузке. Детектор пока запускается отдельно от Runner.
 
 ```toml
 [logs]
@@ -287,8 +286,7 @@ PY
 или некорректной записи. Внутри `Failed password for invalid user ...` признак
 `invalid_user` равен `True`. Отдельные сообщения `Invalid user` и PAM могут
 сопровождать ту же попытку входа, поэтому парсер их пропускает.
-Одна запись описывает результат аутентификации. Подсчёт попыток и подключение
-парсера к Runner появятся позднее.
+Одна запись описывает результат аутентификации.
 
 Пример из корня проекта в Ubuntu использует синтетическую строку.
 
@@ -298,6 +296,43 @@ from hids.logs.ssh import parse_ssh_line
 
 line = "Dec 25 14:32:10 ubuntu sshd[2451]: Failed password for invalid user admin from 192.0.2.15 port 54321 ssh2"
 print(parse_ssh_line(line))
+PY
+```
+
+## Скользящее окно неудачных входов SSH
+
+Используйте один экземпляр `SSHFailureDetector` на журнал между чтениями.
+Метод `process()` принимает результат парсинга `SSHAuthEvent`. Он возвращает
+`SecurityEvent` типа `ssh_failed_logins` уровня `HIGH` при достижении порога
+или `None`. Отказы по паролю и ключу для разных пользователей с одного IP
+суммируются. Успешный вход не добавляет попытку и не обнуляет счётчик.
+Поле `username` относится к записи, вызвавшей срабатывание.
+
+Окно заканчивается в самый поздний момент T среди обработанных записей.
+Учитываются попытки строго после T − `window_seconds` и до T включительно.
+Запоздавшие записи внутри окна учитываются, более старые пропускаются.
+Для повторного оповещения по тому же IP число отказов должно сначала
+опуститься ниже порога. Очередь очищается при поступлении записей.
+
+Метки ISO учитывают смещение UTC. Для классического syslog выбирается
+ближайшая к моменту обработки дата в часовом поясе Ubuntu. При чтении
+архивов или неверных часах хоста привязка времени может быть неточной.
+
+Пример с четырьмя синтетическими отказами и порогом 3 за 60 секунд:
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+from hids.config import LogsConfig
+from hids.logs.detector import SSHFailureDetector
+from hids.logs.ssh import parse_ssh_line
+
+detector = SSHFailureDetector(LogsConfig(Path("/tmp/auth.log"), threshold=3))
+for second in (0, 10, 20, 30):
+    line = (f"2026-01-01T10:00:{second:02d}Z ubuntu sshd[42]: "
+            "Failed password for alice from 192.0.2.1 port 2222 ssh2")
+    alert = detector.process(parse_ssh_line(line))
+    print(second, alert.event_type if alert else "-")
 PY
 ```
 

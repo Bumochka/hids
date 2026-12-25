@@ -31,13 +31,24 @@ class SSHAuthEvent:
     source_port: int
 
 
-def _validate_timestamp(value: str) -> None:
+def parse_timestamp(value: str, *, reference: datetime) -> datetime:
+    """Resolve a validated log timestamp relative to a local, naive reference."""
     if value[0].isdigit():
-        datetime.fromisoformat(value)
-        return
+        return datetime.fromisoformat(value)
+    base = _syslog_date(value)
+    candidates = []
+    for year in range(reference.year - 4, reference.year + 5):
+        try:
+            candidates.append(base.replace(year=year))
+        except ValueError:
+            continue  # Feb 29 in a non-leap year
+    return min(candidates, key=lambda date: abs(date - reference)).astimezone()
+
+
+def _syslog_date(value: str) -> datetime:
     month, day, clock = value.split()
     # A leap year permits Feb 29. Never attach this year to the record.
-    datetime(2000, _MONTHS.index(month) + 1, int(day), *map(int, clock.split(":")))
+    return datetime(2000, _MONTHS.index(month) + 1, int(day), *map(int, clock.split(":")))
 
 
 def parse_ssh_line(line: str) -> SSHAuthEvent | None:
@@ -58,7 +69,11 @@ def parse_ssh_line(line: str) -> SSHAuthEvent | None:
     if pid == 0 or not 1 <= port <= 65535:
         return None
     try:
-        _validate_timestamp(match["timestamp"])
+        stamp = match["timestamp"]
+        if stamp[0].isdigit():
+            datetime.fromisoformat(stamp)
+        else:
+            _syslog_date(stamp)
         address = ip_address(match["address"])
     except ValueError:
         return None
