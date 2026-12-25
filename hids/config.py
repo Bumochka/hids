@@ -12,13 +12,69 @@ class ConfigError(Exception):
 
 
 @dataclass(frozen=True)
+class FimConfig:
+    """Linux paths selected for file integrity monitoring."""
+
+    files: tuple[Path, ...] = ()
+    directories: tuple[Path, ...] = ()
+    recursive: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.recursive, bool):
+            raise ConfigError("fim.recursive должен быть true или false")
+        seen = set()
+        for key, paths in (("files", self.files), ("directories", self.directories)):
+            if not isinstance(paths, tuple):
+                raise ConfigError(f"fim.{key} должен быть кортежем путей")
+            for index, path in enumerate(paths):
+                field = f"fim.{key}[{index}]"
+                if not isinstance(path, Path) or path.root != "/":
+                    raise ConfigError(f"{field} должен быть абсолютным путём Linux")
+                if ".." in path.parts or "\x00" in str(path):
+                    raise ConfigError(f"{field} содержит '..' или нулевой байт")
+                if path in seen:
+                    raise ConfigError(f"{field} повторяет путь {path}")
+                seen.add(path)
+        if not seen:
+            raise ConfigError("Укажите хотя бы один путь в fim.files или fim.directories")
+
+
+def _fim_paths(section: dict[str, Any], key: str) -> tuple[Path, ...]:
+    values = section.get(key, [])
+    if not isinstance(values, list):
+        raise ConfigError(f"fim.{key} должен быть массивом путей")
+    paths = []
+    for index, value in enumerate(values):
+        if not isinstance(value, str) or not value.strip():
+            raise ConfigError(f"fim.{key}[{index}] должен быть непустой строкой")
+        paths.append(Path(value))
+    return tuple(paths)
+
+
+def _validate_fim(section: Any) -> FimConfig:
+    if not isinstance(section, dict):
+        raise ConfigError("Ожидалась таблица [fim]")
+    for key in section:
+        if key not in ("files", "directories", "recursive"):
+            raise ConfigError(f"Неизвестный параметр: fim.{key}")
+    return FimConfig(
+        files=_fim_paths(section, "files"),
+        directories=_fim_paths(section, "directories"),
+        recursive=section.get("recursive", False),
+    )
+
+
+@dataclass(frozen=True)
 class AgentConfig:
-    """Validated settings from the [agent] table."""
+    """Validated agent settings and optional detector configuration."""
 
     interval_seconds: int
     log_level: str = "INFO"
+    fim: FimConfig | None = None
 
     def __post_init__(self) -> None:
+        if self.fim is not None and not isinstance(self.fim, FimConfig):
+            raise ConfigError("Ожидался объект FimConfig для секции [fim]")
         # bool is a subclass of int, but TOML booleans are not intervals.
         if type(self.interval_seconds) is not int or self.interval_seconds < 1:
             raise ConfigError("agent.interval_seconds должен быть целым числом больше нуля")
@@ -47,7 +103,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
 def validate_config(data: dict[str, Any]) -> AgentConfig:
     """Validate a parsed TOML document and return immutable agent settings."""
     for key in data:
-        if key != "agent":
+        if key not in ("agent", "fim"):
             raise ConfigError(f"Неизвестный ключ верхнего уровня: {key}")
 
     if "agent" not in data:
@@ -62,4 +118,5 @@ def validate_config(data: dict[str, Any]) -> AgentConfig:
     if "interval_seconds" not in agent:
         raise ConfigError("Отсутствует обязательный параметр agent.interval_seconds")
 
-    return AgentConfig(**agent)
+    fim = _validate_fim(data["fim"]) if "fim" in data else None
+    return AgentConfig(**agent, fim=fim)

@@ -3,3 +3,9 @@
 interval_seconds = 10
 # Минимальный уровень служебных сообщений.
 log_level = "INFO"
+
+[fim]
+# Примеры целей в файловой системе Ubuntu WSL2.
+files = ["/tmp/hids-demo/settings.conf"]
+directories = ["/tmp/hids-demo/watched"]
+recursive = false
