@@ -1,8 +1,8 @@
 """Sequential execution of HIDS checks."""
 
 import logging
+import time
 from collections.abc import Callable, Iterable, Mapping
-from threading import Event
 
 from hids.config import AgentConfig
 from hids.events import SecurityEvent
@@ -21,17 +21,19 @@ class AgentRunner:
         self.config = config
         self.checks = dict(checks)
         self.on_event = on_event
-        self._stop = Event()
+        self._stopping = False
 
     def stop(self) -> None:
-        """Request shutdown and wake the runner if it is waiting."""
-        self._stop.set()
+        """Request shutdown without acquiring a lock in a signal handler."""
+        self._stopping = True
 
     def run_once(self) -> bool:
         """Run one pass. Return False if any check failed."""
         success = True
         logger.debug("Начало цикла проверок")
         for name, check in self.checks.items():
+            if self._stopping:
+                break
             try:
                 events = iter(check())
             except Exception:
@@ -53,7 +55,15 @@ class AgentRunner:
 
     def run(self) -> None:
         """Wait between completed passes, including after failed checks."""
-        while not self._stop.is_set():
+        while not self._stopping:
             self.run_once()
-            if self._stop.wait(self.config.interval_seconds):
-                break
+            self._wait_interval()
+
+    def _wait_interval(self) -> None:
+        # Python resumes sleep after a signal if its handler returns normally.
+        deadline = time.monotonic() + self.config.interval_seconds
+        while not self._stopping:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(remaining, 0.25))

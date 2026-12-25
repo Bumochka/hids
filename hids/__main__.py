@@ -1,7 +1,10 @@
 """Run the agent in the foreground with python -m hids."""
 
 import argparse
+import signal
 import sys
+from contextlib import ExitStack
+from types import FrameType
 
 from hids.config import ConfigError, load_config, validate_config
 from hids.logging_setup import setup_logging
@@ -23,15 +26,32 @@ def main() -> int:
     logger = setup_logging(config)
     checks: dict[str, Check] = {}
     runner = AgentRunner(config, checks, on_event=print)
-    logger.info("Запуск HIDS. Интервал между циклами %d с", config.interval_seconds)
-    if not checks:
-        logger.warning("Детекторы не подключены. Мониторинг не выполняется")
-    if args.once:
-        success = runner.run_once()
-        logger.info("Один цикл завершён")
-        return 0 if success else 1
-    runner.run()
-    return 0
+    shutdown_signal = None
+
+    def request_shutdown(signum: int, frame: FrameType | None) -> None:
+        nonlocal shutdown_signal
+        shutdown_signal = signum
+        runner.stop()
+
+    with ExitStack() as handlers:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous = signal.signal(sig, request_shutdown)
+            handlers.callback(signal.signal, sig, previous)
+
+        logger.info("Запуск HIDS. Интервал между циклами %d с", config.interval_seconds)
+        if not checks:
+            logger.warning("Детекторы не подключены. Мониторинг не выполняется")
+        status = 0
+        if args.once:
+            status = 0 if runner.run_once() else 1
+        else:
+            runner.run()
+
+        if shutdown_signal is not None:
+            logger.info("Агент остановлен по %s", signal.Signals(shutdown_signal).name)
+        elif args.once:
+            logger.info("Один цикл завершён")
+        return status
 
 
 if __name__ == "__main__":

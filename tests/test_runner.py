@@ -1,8 +1,12 @@
+import select
+import signal
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, call, patch
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
 from hids.config import AgentConfig
 from hids.events import SecurityEvent, Severity
@@ -49,14 +53,25 @@ class RunnerTests(unittest.TestCase):
 
     def test_loop_runs_before_wait_and_stops_without_real_delay(self):
         runner = AgentRunner(AgentConfig(7), {}, self.received.append)
-        calls = Mock()
-        with patch.object(runner, "run_once", calls.check), patch.object(
-            runner._stop, "wait", calls.wait
-        ):
-            calls.wait.side_effect = [False, True]
-            calls.check.side_effect = [False, True]
+        with patch.object(runner, "run_once", side_effect=[False, True]) as check, patch(
+            "hids.runner.time.monotonic", side_effect=[0, 7, 7, 8]
+        ), patch("hids.runner.time.sleep", side_effect=lambda _: runner.stop()) as sleep:
             runner.run()
-        self.assertEqual(calls.mock_calls, [call.check(), call.wait(7), call.check(), call.wait(7)])
+        self.assertEqual(check.call_count, 2)
+        sleep.assert_called_once_with(0.25)
+
+    def test_stop_finishes_current_detector_and_skips_next(self):
+        def detector():
+            runner.stop()
+            yield self.event
+
+        next_check = Mock()
+        runner = AgentRunner(
+            AgentConfig(10), {"first": detector, "next": next_check}, self.received.append
+        )
+        runner.run()
+        self.assertEqual(self.received, [self.event])
+        next_check.assert_not_called()
 
     def test_stop_before_start(self):
         check = Mock()
@@ -67,6 +82,36 @@ class RunnerTests(unittest.TestCase):
 
 
 class CommandLineTests(unittest.TestCase):
+    def test_shutdown_signals(self):
+        directory = self.enterContext(TemporaryDirectory())
+        config = Path(directory) / "signals.toml"
+        config.write_text('[agent]\ninterval_seconds = 60\nlog_level = "DEBUG"\n', encoding="utf-8")
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig.name), subprocess.Popen(
+                [sys.executable, "-B", "-m", "hids", "--config", str(config)],
+                cwd=Path(__file__).resolve().parents[1],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as process:
+                try:
+                    startup = b""
+                    deadline = time.monotonic() + 5
+                    while "Конец цикла проверок".encode() not in startup:
+                        remaining = max(0, deadline - time.monotonic())
+                        self.assertTrue(select.select([process.stderr], [], [], remaining)[0])
+                        chunk = process.stderr.read1(4096)
+                        self.assertTrue(chunk, startup)
+                        startup += chunk
+                    process.send_signal(sig)
+                    stdout, stderr = process.communicate(timeout=3)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                self.assertEqual(process.returncode, 0, stderr)
+                self.assertIn(sig.name.encode(), stderr)
+                self.assertNotIn(b"Traceback", stderr)
+                self.assertEqual(stdout, b"")
+
     def run_cli(self, *args):
         return subprocess.run(
             [sys.executable, "-B", "-m", "hids", "--once", *args],
