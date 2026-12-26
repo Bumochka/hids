@@ -14,6 +14,7 @@ from hids.fim.monitor import FimMonitor, initialize_baseline
 from hids.fim.storage import BaselineError
 from hids.logging_setup import setup_logging
 from hids.logs.monitor import SSHMonitor
+from hids.processes.monitor import ProcessMonitor
 from hids.runner import AgentRunner, Check
 
 
@@ -61,6 +62,9 @@ def main() -> int:
             return 1
     if config.logs is not None:
         checks["logs"] = SSHMonitor(config.logs).check
+    if config.processes is not None:
+        checks["processes"] = ProcessMonitor(config.processes).check
+        logger.info("Подключён мониторинг процессов. Имён: %d", len(config.processes.watch_names))
 
     runner = AgentRunner(config, checks, on_event=emit_event)
     shutdown_signal = None

@@ -18,5 +18,5 @@ threshold = 5
 window_seconds = 60
 
 [processes]
-# Точные имена из /proc/<PID>/status. Пока Runner только загружает настройки.
+# Точные имена из /proc/<PID>/status. Перед запуском выполните make native.
 watch_names = ["sleep", "hids-demo"]

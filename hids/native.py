@@ -7,6 +7,10 @@ from functools import cache
 from pathlib import Path
 
 
+class NativeLibraryError(RuntimeError):
+    """The Linux process library could not be loaded or bound."""
+
+
 class ProcessInfo(ctypes.Structure):
     """Binary layout of HidsProcessInfo from native/hids.h."""
 
@@ -96,7 +100,10 @@ def list_pids() -> list[int]:
 
 def list_processes() -> list[ProcessStatus]:
     """Return Python-owned copies of readable Linux process statuses, sorted by PID."""
-    lib = _load_library()
+    try:
+        lib = _load_library()
+    except (OSError, AttributeError, RuntimeError) as exc:
+        raise NativeLibraryError(f"Ошибка libhids.so: {exc}") from exc
     items = ctypes.POINTER(ProcessStatus)()
     count = ctypes.c_size_t()
     try:
