@@ -3,7 +3,7 @@ PYTHON ?= python3
 CFLAGS ?= -O2
 
 LIB := build/libhids.so
-OBJECTS := build/hids.o
+OBJECTS := build/hids.o build/proc.o
 
 .PHONY: all native test-native clean
 
@@ -14,7 +14,7 @@ native: $(LIB)
 $(LIB): $(OBJECTS)
 	$(CC) -shared $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-build/hids.o: native/hids.c native/hids.h Makefile | build
+build/%.o: native/%.c native/hids.h Makefile | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -fPIC -c $< -o $@
 
 build:

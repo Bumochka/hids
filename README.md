@@ -412,21 +412,21 @@ python3 -B -m unittest discover -s tests -v
 `make` без аргументов также собирает библиотеку. Цепочка сборки выглядит так:
 
 ```text
-native/hids.c + native/hids.h
+native/hids.c + native/proc.c + native/hids.h
            │  gcc -std=c11 -Wall -Wextra -fPIC -c
            ▼
-      build/hids.o
+      build/hids.o + build/proc.o
            │  gcc -shared
            ▼
     build/libhids.so
 ```
 
 Файл `native/hids.h` объявляет функции, доступные вызывающему коду.
-`native/hids.c` содержит их определения. Make заново компилирует объектный
+`native/hids.c` и `native/proc.c` содержат их определения. Make заново компилирует объектный
 файл при изменении исходника, заголовка или Makefile и затем обновляет
 библиотеку. Для полной пересборки, например после смены флагов в командной
 строке, выполните `make clean`, затем `make native`. Очистка удаляет только
-`build/hids.o` и `build/libhids.so`.
+`build/hids.o`, `build/proc.o` и `build/libhids.so`.
 
 Проверка из Python загружает библиотеку по абсолютному пути. Нативный тест
 сам вызывает `make native` и проверяет, что версия двоичного интерфейса
@@ -531,13 +531,50 @@ PY
 должен указывать на доступную для записи структуру нужного размера.
 Обёртка преобразует ненулевой код возврата в `OSError`.
 
+## Сведения об одном процессе из procfs
+
+В Ubuntu WSL2 выполните команды из корня проекта.
+
+```bash
+make native
+python3 -B - <<'PY'
+import os
+from hids.native import read_process_status
+
+info = read_process_status(os.getpid())
+print(info.pid, info.ppid, info.uid)
+print("Name:", info.name.decode("utf-8", errors="replace"))
+print("State:", info.state.decode("ascii"))
+PY
+make test-native
+```
+
+`read_process_status(pid)` принимает положительный целочисленный PID Linux
+в диапазоне `int32_t`. Функция C `hids_read_process_status` читает
+`/proc/<pid>/status`. Она извлекает `Name`, первую букву `State`, `Pid`,
+`PPid` и первое число `Uid` (реальный UID). Имя из procfs может быть сокращено
+ядром и не является полным путём к исполняемому файлу.
+
+Результат — отдельная структура `ProcessStatus` размером 80 байт.
+В ней три числа, массив `char name[64]`, один символ `state` и три байта
+выравнивания. В Python имя и состояние доступны как `bytes`. Буфер строки
+`getline` освобождается в C после копирования данных. Структурой владеет Python.
+
+При ошибке функция C возвращает код ошибки, не меняя выходной буфер.
+Python отклоняет неверный PID через `ValueError`, а системные ошибки
+передаёт как `OSError`. Например, процесс может завершиться до открытия
+файла (`FileNotFoundError`), а доступ к файлу состояния может быть ограничен
+(`PermissionError`). PID может использоваться повторно. Данные отражают
+состояние на момент чтения.
+
 ## Архитектура
 
 Python управляет запуском агента, читает конфигурацию, проверяет
 целостность файлов и выводит события в JSON Lines. Runner последовательно
 вызывает включённые проверки FIM и SSH.
-Модули на C будут читать сведения о процессах и слушающих TCP-портах из
-`/proc`. Python будет загружать собранные в Linux библиотеки `.so` через `ctypes`.
+Модуль на C читает сведения об одном процессе из `/proc`. Python загружает
+`libhids.so` через `ctypes` при обращении к нативной обёртке. Мониторинг
+процессов в Runner и проверка слушающих TCP-портов появятся позднее.
 
 ## Структура
 

@@ -22,4 +22,15 @@ typedef struct {
 /* The caller owns out. Return 0 on success or EINVAL for NULL. */
 int hids_get_current_process(HidsProcessInfo *out);
 
+typedef struct {
+    int32_t pid;
+    int32_t ppid;
+    uint32_t uid;
+    char name[64];
+    char state;
+} HidsProcessStatus;
+
+/* Read /proc/<pid>/status. On failure return an errno code and leave out unchanged. */
+int hids_read_process_status(int32_t pid, HidsProcessStatus *out);
+
 #endif
