@@ -16,3 +16,7 @@ auth_log = "/tmp/hids-logs/auth.log"
 # Порог неудачных входов за указанное окно времени.
 threshold = 5
 window_seconds = 60
+
+[processes]
+# Точные имена из /proc/<PID>/status. Пока Runner только загружает настройки.
+watch_names = ["sleep", "hids-demo"]

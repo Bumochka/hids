@@ -100,6 +100,42 @@ def _validate_logs(section: Any) -> LogsConfig:
 
 
 @dataclass(frozen=True)
+class ProcessesConfig:
+    """Exact, case-sensitive Name values from /proc/<pid>/status."""
+
+    watch_names: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.watch_names, tuple) or not self.watch_names:
+            raise ConfigError("processes.watch_names должен быть непустым кортежем имён")
+        seen = set()
+        for index, name in enumerate(self.watch_names):
+            field = f"processes.watch_names[{index}]"
+            if not isinstance(name, str) or not name.strip():
+                raise ConfigError(f"{field} должен быть непустой строкой")
+            if "/" in name or not name.isprintable():
+                raise ConfigError(f"{field} должен содержать печатное имя процесса без '/'")
+            # HidsProcessStatus.name holds 64 bytes including the trailing NUL.
+            if len(name.encode("utf-8")) > 63:
+                raise ConfigError(f"{field} превышает 63 байта в UTF-8")
+            if name in seen:
+                raise ConfigError(f"{field} повторяет имя {name!r}")
+            seen.add(name)
+
+
+def _validate_processes(section: Any) -> ProcessesConfig:
+    if not isinstance(section, dict):
+        raise ConfigError("Ожидалась таблица [processes]")
+    for key in section:
+        if key != "watch_names":
+            raise ConfigError(f"Неизвестный параметр: processes.{key}")
+    names = section.get("watch_names")
+    if not isinstance(names, list) or not names:
+        raise ConfigError("processes.watch_names должен быть непустым массивом имён")
+    return ProcessesConfig(watch_names=tuple(names))
+
+
+@dataclass(frozen=True)
 class AgentConfig:
     """Validated agent settings and optional detector configuration."""
 
@@ -107,12 +143,15 @@ class AgentConfig:
     log_level: str = "INFO"
     fim: FimConfig | None = None
     logs: LogsConfig | None = None
+    processes: ProcessesConfig | None = None
 
     def __post_init__(self) -> None:
         if self.fim is not None and not isinstance(self.fim, FimConfig):
             raise ConfigError("Ожидался объект FimConfig для секции [fim]")
         if self.logs is not None and not isinstance(self.logs, LogsConfig):
             raise ConfigError("Ожидался объект LogsConfig для секции [logs]")
+        if self.processes is not None and not isinstance(self.processes, ProcessesConfig):
+            raise ConfigError("Ожидался объект ProcessesConfig для секции [processes]")
         # bool is a subclass of int, but TOML booleans are not intervals.
         if type(self.interval_seconds) is not int or self.interval_seconds < 1:
             raise ConfigError("agent.interval_seconds должен быть целым числом больше нуля")
@@ -141,7 +180,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
 def validate_config(data: dict[str, Any]) -> AgentConfig:
     """Validate a parsed TOML document and return immutable agent settings."""
     for key in data:
-        if key not in ("agent", "fim", "logs"):
+        if key not in ("agent", "fim", "logs", "processes"):
             raise ConfigError(f"Неизвестный ключ верхнего уровня: {key}")
 
     if "agent" not in data:
@@ -158,4 +197,5 @@ def validate_config(data: dict[str, Any]) -> AgentConfig:
 
     fim = _validate_fim(data["fim"]) if "fim" in data else None
     logs = _validate_logs(data["logs"]) if "logs" in data else None
-    return AgentConfig(**agent, fim=fim, logs=logs)
+    processes = _validate_processes(data["processes"]) if "processes" in data else None
+    return AgentConfig(**agent, fim=fim, logs=logs, processes=processes)
