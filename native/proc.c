@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "hids.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <stddef.h>
@@ -129,4 +130,51 @@ int hids_read_process_status(int32_t pid, HidsProcessStatus *out)
     }
     *out = info;
     return 0;
+}
+
+int hids_list_pids(int32_t *pids, size_t capacity, size_t *count)
+{
+    if (count == NULL || (capacity > 0 && pids == NULL)) {
+        return EINVAL;
+    }
+
+    DIR *dir = opendir("/proc");
+    if (dir == NULL) {
+        return errno;
+    }
+
+    size_t total = 0;
+    int error = 0;
+    for (;;) {
+        /* NULL means either end of directory or a read error. */
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (entry == NULL) {
+            error = errno;
+            break;
+        }
+
+        const char *name = entry->d_name;
+        size_t digits = strspn(name, "0123456789");
+        if (digits == 0 || name[digits] != '\0') {
+            continue;
+        }
+        uint32_t pid;
+        if (parse_number(name, INT32_MAX, &pid) != 0 || pid == 0) {
+            continue;
+        }
+        if (total < capacity) {
+            pids[total] = (int32_t)pid;
+        }
+        ++total;
+    }
+
+    if (closedir(dir) != 0 && error == 0) {
+        error = errno;
+    }
+    if (error != 0) {
+        return error;
+    }
+    *count = total;
+    return total > capacity ? ENOSPC : 0;
 }

@@ -1,6 +1,7 @@
 """ctypes bindings for the Linux process information API."""
 
 import ctypes
+import errno
 import os
 from functools import cache
 from pathlib import Path
@@ -40,6 +41,12 @@ def _load_library() -> ctypes.CDLL:
     lib.hids_get_current_process.restype = ctypes.c_int
     lib.hids_read_process_status.argtypes = [ctypes.c_int32, ctypes.POINTER(ProcessStatus)]
     lib.hids_read_process_status.restype = ctypes.c_int
+    lib.hids_list_pids.argtypes = [
+        ctypes.POINTER(ctypes.c_int32),
+        ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    lib.hids_list_pids.restype = ctypes.c_int
     return lib
 
 
@@ -61,3 +68,20 @@ def read_process_status(pid: int) -> ProcessStatus:
     if status != 0:
         raise OSError(status, os.strerror(status), f"/proc/{pid}/status")
     return info
+
+
+def list_pids() -> list[int]:
+    """Return sorted process IDs visible in the current Linux /proc mount."""
+    lib = _load_library()
+    capacity = 256
+    count = ctypes.c_size_t()
+    while True:
+        buffer = (ctypes.c_int32 * capacity)()
+        status = lib.hids_list_pids(buffer, capacity, ctypes.byref(count))
+        if status == errno.ENOSPC:
+            # Leave room for processes created between directory scans.
+            capacity = max(capacity * 2, count.value)
+            continue
+        if status != 0:
+            raise OSError(status, os.strerror(status), "/proc")
+        return sorted(buffer[:count.value])

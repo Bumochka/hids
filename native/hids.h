@@ -1,6 +1,7 @@
 #ifndef HIDS_H
 #define HIDS_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* Increment when the binary interface changes incompatibly. */
@@ -32,5 +33,9 @@ typedef struct {
 
 /* Read /proc/<pid>/status. On failure return an errno code and leave out unchanged. */
 int hids_read_process_status(int32_t pid, HidsProcessStatus *out);
+
+/* Capacity is measured in PIDs. On ENOSPC, count gives the required capacity.
+ * Pass NULL and zero capacity to count only. The caller owns both buffers. */
+int hids_list_pids(int32_t *pids, size_t capacity, size_t *count);
 
 #endif

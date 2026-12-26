@@ -7,8 +7,9 @@ import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from hids.native import ProcessInfo, ProcessStatus, get_current_process, read_process_status
+from hids.native import ProcessInfo, ProcessStatus, get_current_process, list_pids, read_process_status
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +35,62 @@ class NativeLibraryTests(unittest.TestCase):
             ctypes.c_int32, ctypes.POINTER(ProcessStatus)
         ]
         cls.lib.hids_read_process_status.restype = ctypes.c_int
+        cls.lib.hids_list_pids.argtypes = [
+            ctypes.POINTER(ctypes.c_int32), ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)
+        ]
+        cls.lib.hids_list_pids.restype = ctypes.c_int
+
+    def test_list_visible_pids(self):
+        pids = list_pids()
+        self.assertIn(os.getpid(), pids)
+        self.assertEqual(pids, sorted(set(pids)))
+        self.assertTrue(all(pid > 0 for pid in pids))
+
+    def test_short_pid_buffer_preserves_guard(self):
+        count = ctypes.c_size_t()
+        buffer = (ctypes.c_int32 * 2)(0, -1)
+        with subprocess.Popen(["sleep", "30"]) as child:
+            try:
+                self.assertIn(child.pid, list_pids())
+                status = self.lib.hids_list_pids(buffer, 1, ctypes.byref(count))
+                self.assertEqual(status, errno.ENOSPC)
+                self.assertGreaterEqual(count.value, 2)
+                self.assertGreater(buffer[0], 0)
+                self.assertEqual(buffer[1], -1)
+            finally:
+                child.terminate()
+
+    def test_pid_count_and_invalid_pointers(self):
+        count = ctypes.c_size_t()
+        scan = self.lib.hids_list_pids
+        self.assertEqual(scan(None, 0, ctypes.byref(count)), errno.ENOSPC)
+        self.assertGreater(count.value, 0)
+        self.assertEqual(scan(None, 1, ctypes.byref(count)), errno.EINVAL)
+        self.assertEqual(scan(None, 0, None), errno.EINVAL)
+
+    @patch("hids.native._load_library")
+    def test_pid_list_retries_after_growth(self, load):
+        capacities = []
+
+        def scan(buffer, capacity, count):
+            capacities.append(capacity)
+            output = ctypes.cast(count, ctypes.POINTER(ctypes.c_size_t))
+            if len(capacities) == 1:
+                output[0] = capacity + 1
+                return errno.ENOSPC
+            buffer[0], buffer[1] = 42, 1
+            output[0] = 2
+            return 0
+
+        load.return_value.hids_list_pids.side_effect = scan
+        self.assertEqual(list_pids(), [1, 42])
+        self.assertGreater(capacities[1], capacities[0])
+
+    @patch("hids.native._load_library")
+    def test_pid_list_propagates_errors(self, load):
+        load.return_value.hids_list_pids.return_value = errno.EACCES
+        with self.assertRaises(PermissionError):
+            list_pids()
 
     def test_abi_version(self):
         self.assertEqual(self.lib.hids_abi_version(), 1)
