@@ -13,4 +13,13 @@ int32_t hids_getpid(void);
 int32_t hids_getppid(void);
 uint32_t hids_getuid(void);
 
+typedef struct {
+    int32_t pid;
+    int32_t ppid;
+    uint32_t uid;
+} HidsProcessInfo;
+
+/* The caller owns out. Return 0 on success or EINVAL for NULL. */
+int hids_get_current_process(HidsProcessInfo *out);
+
 #endif

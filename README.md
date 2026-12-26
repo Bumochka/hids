@@ -488,6 +488,49 @@ PY
 при каждом запуске. Реальный UID может отличаться от эффективного UID,
 который возвращает `geteuid()`.
 
+## Передача структуры из C в Python
+
+`get_current_process()` из `hids.native` возвращает новый объект `ProcessInfo`.
+Библиотека загружается при первом вызове. После обновления исходников
+выполните `make native` и перезапустите Python, чтобы загрузить новую сборку.
+
+```bash
+make native
+python3 - <<'PY'
+import ctypes
+import os
+from hids.native import ProcessInfo, get_current_process
+
+info = get_current_process()
+print("PID, PPID, UID:", info.pid, info.ppid, info.uid)
+print("Size:", ctypes.sizeof(info), "Alignment:", ctypes.alignment(info))
+print("Address:", hex(ctypes.addressof(info)))
+print("Bytes:", bytes(info).hex(" "))
+for name, field_type in ProcessInfo._fields_:
+    offset = getattr(ProcessInfo, name).offset
+    print(name, "offset =", offset, "size =", ctypes.sizeof(field_type))
+assert (info.pid, info.ppid, info.uid) == (os.getpid(), os.getppid(), os.getuid())
+PY
+```
+
+Функция C `int hids_get_current_process(HidsProcessInfo *out)` получает
+адрес буфера, выделенного вызывающей стороной. Python создаёт `ProcessInfo()`
+и передаёт адрес через `ctypes.byref(info)`. C записывает поля через
+`out->pid`, `out->ppid` и `out->uid`, не сохраняет указатель и не вызывает
+`free()`. После возврата объектом продолжает владеть Python.
+
+| Поле | Тип в C | Тип в Python | Смещение в байтах |
+| --- | --- | --- | ---: |
+| pid | int32_t | ctypes.c_int32 | 0 |
+| ppid | int32_t | ctypes.c_int32 | 4 |
+| uid | uint32_t | ctypes.c_uint32 | 8 |
+
+Размер структуры 12 байт, выравнивание 4 байта. Сборка проверяет эти
+условия через `_Static_assert`, а `make test-native` проверяет их в Python.
+Функция возвращает 0 при успехе и код `EINVAL` при `NULL`. Ненулевой адрес
+должен указывать на доступную для записи структуру нужного размера.
+Обёртка преобразует ненулевой код возврата в `OSError`.
+
 ## Архитектура
 
 Python управляет запуском агента, читает конфигурацию, проверяет
