@@ -448,6 +448,46 @@ PY
 `readelf -h build/libhids.so` и `nm -D --defined-only build/libhids.so`.
 Артефакты сборки в `build/` игнорируются Git.
 
+## PID, PPID и UID через C
+
+Библиотека выполняется в процессе, который её загрузил. В примере ниже
+это Python. Функции объявлены в `native/hids.h` и определены в
+`native/hids.c`. Все три вызываются без аргументов.
+
+| Функция библиотеки | Что возвращает Linux | Тип C в интерфейсе | Тип ctypes |
+| --- | --- | --- | --- |
+| `hids_getpid()` | PID текущего процесса | `int32_t` | `c_int32` |
+| `hids_getppid()` | PID родительского процесса | `int32_t` | `c_int32` |
+| `hids_getuid()` | Реальный UID процесса | `uint32_t` | `c_uint32` |
+
+Соберите библиотеку в Ubuntu и сравните значения в одном процессе.
+
+```bash
+make native
+python3 - <<'PY'
+import ctypes
+import os
+from pathlib import Path
+
+lib = ctypes.CDLL(str(Path("build/libhids.so").resolve()))
+for name, function, python_call, result_type in [
+    ("PID", lib.hids_getpid, os.getpid, ctypes.c_int32),
+    ("PPID", lib.hids_getppid, os.getppid, ctypes.c_int32),
+    ("UID", lib.hids_getuid, os.getuid, ctypes.c_uint32),
+]:
+    function.argtypes = []
+    function.restype = result_type
+    print(name, "C =", function(), "Python =", python_call())
+PY
+```
+
+Для дополнительной проверки прочитайте `/proc/self/status` из того же
+процесса Python. Сравните поля `Pid`, `PPid` и первое число строки `Uid`.
+У отдельного процесса `cat /proc/self/status` будет собственный PID.
+В WSL эти идентификаторы относятся к Linux. Значения PID могут меняться
+при каждом запуске. Реальный UID может отличаться от эффективного UID,
+который возвращает `geteuid()`.
+
 ## Архитектура
 
 Python управляет запуском агента, читает конфигурацию, проверяет

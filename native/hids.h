@@ -8,4 +8,9 @@
 
 uint32_t hids_abi_version(void);
 
+/* Identifiers of the calling process, its parent and its real user. */
+int32_t hids_getpid(void);
+int32_t hids_getppid(void);
+uint32_t hids_getuid(void);
+
 #endif
