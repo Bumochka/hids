@@ -38,4 +38,9 @@ int hids_read_process_status(int32_t pid, HidsProcessStatus *out);
  * Pass NULL and zero capacity to count only. The caller owns both buffers. */
 int hids_list_pids(int32_t *pids, size_t capacity, size_t *count);
 
+/* On success, release *out once with hids_free_processes. Empty results and
+ * failures with valid output arguments leave *out NULL and *count zero. */
+int hids_list_processes(HidsProcessStatus **out, size_t *count);
+void hids_free_processes(HidsProcessStatus *processes);
+
 #endif

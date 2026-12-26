@@ -132,6 +132,32 @@ int hids_read_process_status(int32_t pid, HidsProcessStatus *out)
     return 0;
 }
 
+/* PID zero marks the end of the directory on a successful return. */
+static int next_pid(DIR *dir, int32_t *out)
+{
+    for (;;) {
+        /* NULL means either end of directory or a read error. */
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (entry == NULL) {
+            *out = 0;
+            return errno;
+        }
+
+        const char *name = entry->d_name;
+        size_t digits = strspn(name, "0123456789");
+        if (digits == 0 || name[digits] != '\0') {
+            continue;
+        }
+        uint32_t pid;
+        if (parse_number(name, INT32_MAX, &pid) != 0 || pid == 0) {
+            continue;
+        }
+        *out = (int32_t)pid;
+        return 0;
+    }
+}
+
 int hids_list_pids(int32_t *pids, size_t capacity, size_t *count)
 {
     if (count == NULL || (capacity > 0 && pids == NULL)) {
@@ -144,27 +170,11 @@ int hids_list_pids(int32_t *pids, size_t capacity, size_t *count)
     }
 
     size_t total = 0;
-    int error = 0;
-    for (;;) {
-        /* NULL means either end of directory or a read error. */
-        errno = 0;
-        struct dirent *entry = readdir(dir);
-        if (entry == NULL) {
-            error = errno;
-            break;
-        }
-
-        const char *name = entry->d_name;
-        size_t digits = strspn(name, "0123456789");
-        if (digits == 0 || name[digits] != '\0') {
-            continue;
-        }
-        uint32_t pid;
-        if (parse_number(name, INT32_MAX, &pid) != 0 || pid == 0) {
-            continue;
-        }
+    int error;
+    int32_t pid;
+    while ((error = next_pid(dir, &pid)) == 0 && pid != 0) {
         if (total < capacity) {
-            pids[total] = (int32_t)pid;
+            pids[total] = pid;
         }
         ++total;
     }
@@ -177,4 +187,69 @@ int hids_list_pids(int32_t *pids, size_t capacity, size_t *count)
     }
     *count = total;
     return total > capacity ? ENOSPC : 0;
+}
+
+int hids_list_processes(HidsProcessStatus **out, size_t *count)
+{
+    if (out == NULL || count == NULL) {
+        return EINVAL;
+    }
+    *out = NULL;
+    *count = 0;
+    DIR *dir = opendir("/proc");
+    if (dir == NULL) {
+        return errno;
+    }
+
+    HidsProcessStatus *items = NULL;
+    size_t used = 0;
+    size_t capacity = 0;
+    int error;
+    int32_t pid;
+    while ((error = next_pid(dir, &pid)) == 0 && pid != 0) {
+        HidsProcessStatus info;
+        error = hids_read_process_status(pid, &info);
+        /* A process may disappear or be inaccessible to this user. */
+        if (error == ENOENT || error == ESRCH || error == EACCES || error == EPERM) {
+            continue;
+        }
+        if (error != 0) {
+            break;
+        }
+
+        if (used == capacity) {
+            if (capacity > SIZE_MAX / sizeof(*items) / 2) {
+                error = EOVERFLOW;
+                break;
+            }
+            size_t new_capacity = capacity == 0 ? 8 : capacity * 2;
+            size_t bytes = new_capacity * sizeof(*items);
+            /* Keep the old address for cleanup if realloc fails. */
+            HidsProcessStatus *tmp = items == NULL ? malloc(bytes) : realloc(items, bytes);
+            if (tmp == NULL) {
+                error = ENOMEM;
+                break;
+            }
+            items = tmp;
+            capacity = new_capacity;
+        }
+        items[used] = info;
+        ++used;
+    }
+
+    if (closedir(dir) != 0 && error == 0) {
+        error = errno;
+    }
+    if (error != 0) {
+        free(items);
+        return error;
+    }
+    *out = items;
+    *count = used;
+    return 0;
+}
+
+void hids_free_processes(HidsProcessStatus *processes)
+{
+    free(processes);
 }

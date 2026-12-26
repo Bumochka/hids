@@ -9,7 +9,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from hids.native import ProcessInfo, ProcessStatus, get_current_process, list_pids, read_process_status
+from hids.native import (
+    ProcessInfo, ProcessStatus, get_current_process, list_pids, list_processes,
+    read_process_status,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +42,81 @@ class NativeLibraryTests(unittest.TestCase):
             ctypes.POINTER(ctypes.c_int32), ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)
         ]
         cls.lib.hids_list_pids.restype = ctypes.c_int
+        cls.lib.hids_list_processes.argtypes = [
+            ctypes.POINTER(ctypes.POINTER(ProcessStatus)), ctypes.POINTER(ctypes.c_size_t)
+        ]
+        cls.lib.hids_list_processes.restype = ctypes.c_int
+        cls.lib.hids_free_processes.argtypes = [ctypes.POINTER(ProcessStatus)]
+        cls.lib.hids_free_processes.restype = None
+
+    def test_process_array_growth(self):
+        # Force at least one growth even in a minimal PID namespace.
+        children = []
+        try:
+            for _ in range(8):
+                children.append(subprocess.Popen(["sleep", "30"]))
+            processes = list_processes()
+            pids = [info.pid for info in processes]
+            self.assertEqual(pids, sorted(pids))
+            by_pid = {info.pid: info for info in processes}
+            self.assertEqual(by_pid[os.getpid()].uid, os.getuid())
+            for child in children:
+                self.assertEqual(by_pid[child.pid].ppid, os.getpid())
+        finally:
+            for child in children:
+                child.terminate()
+                child.wait()
+
+    def test_process_array_null_arguments(self):
+        items = ctypes.POINTER(ProcessStatus)()
+        count = ctypes.c_size_t()
+        scan = self.lib.hids_list_processes
+        self.assertEqual(scan(None, ctypes.byref(count)), errno.EINVAL)
+        self.assertEqual(scan(ctypes.byref(items), None), errno.EINVAL)
+        self.assertIsNone(self.lib.hids_free_processes(None))
+
+    @patch("hids.native._load_library")
+    def test_process_array_copies_before_free(self, load):
+        source = (ProcessStatus * 2)(ProcessStatus(pid=42, name=b"first"), ProcessStatus(pid=7))
+
+        def scan(out, count):
+            ctypes.cast(out, ctypes.POINTER(ctypes.POINTER(ProcessStatus)))[0] = source
+            ctypes.cast(count, ctypes.POINTER(ctypes.c_size_t))[0] = len(source)
+            return 0
+
+        def release(items):
+            self.assertEqual(ctypes.addressof(items.contents), ctypes.addressof(source))
+            ctypes.memset(source, 0, ctypes.sizeof(source))
+
+        lib = load.return_value
+        lib.hids_list_processes.side_effect = scan
+        lib.hids_free_processes.side_effect = release
+        result = list_processes()
+        lib.hids_free_processes.assert_called_once()
+        self.assertEqual([item.pid for item in result], [7, 42])
+        self.assertEqual(result[1].name, b"first")
+
+    def test_process_array_released_on_copy_failure(self):
+        with patch("hids.native._load_library", return_value=self.lib), patch.object(
+            self.lib, "hids_free_processes", wraps=self.lib.hids_free_processes
+        ) as release, patch.object(ProcessStatus, "from_buffer_copy", side_effect=MemoryError):
+            with self.assertRaises(MemoryError):
+                list_processes()
+            release.assert_called_once()
+
+    @patch("hids.native._load_library")
+    def test_process_array_empty(self, load):
+        load.return_value.hids_list_processes.return_value = 0
+        self.assertEqual(list_processes(), [])
+        load.return_value.hids_free_processes.assert_not_called()
+
+    @patch("hids.native._load_library")
+    def test_process_array_allocation_error(self, load):
+        load.return_value.hids_list_processes.return_value = errno.ENOMEM
+        with self.assertRaises(OSError) as exc:
+            list_processes()
+        self.assertEqual(exc.exception.errno, errno.ENOMEM)
+        load.return_value.hids_free_processes.assert_not_called()
 
     def test_list_visible_pids(self):
         pids = list_pids()

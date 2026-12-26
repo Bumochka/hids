@@ -47,6 +47,13 @@ def _load_library() -> ctypes.CDLL:
         ctypes.POINTER(ctypes.c_size_t),
     ]
     lib.hids_list_pids.restype = ctypes.c_int
+    lib.hids_list_processes.argtypes = [
+        ctypes.POINTER(ctypes.POINTER(ProcessStatus)),
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    lib.hids_list_processes.restype = ctypes.c_int
+    lib.hids_free_processes.argtypes = [ctypes.POINTER(ProcessStatus)]
+    lib.hids_free_processes.restype = None
     return lib
 
 
@@ -85,3 +92,21 @@ def list_pids() -> list[int]:
         if status != 0:
             raise OSError(status, os.strerror(status), "/proc")
         return sorted(buffer[:count.value])
+
+
+def list_processes() -> list[ProcessStatus]:
+    """Return Python-owned copies of readable Linux process statuses, sorted by PID."""
+    lib = _load_library()
+    items = ctypes.POINTER(ProcessStatus)()
+    count = ctypes.c_size_t()
+    try:
+        status = lib.hids_list_processes(ctypes.byref(items), ctypes.byref(count))
+        if status != 0:
+            raise OSError(status, os.strerror(status), "/proc")
+        # Indexing alone would leave each object pointing into freed C memory.
+        result = [ProcessStatus.from_buffer_copy(items[i]) for i in range(count.value)]
+    finally:
+        if items:
+            lib.hids_free_processes(items)
+    result.sort(key=lambda info: info.pid)
+    return result
