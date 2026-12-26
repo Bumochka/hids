@@ -397,6 +397,57 @@ python3 -m unittest discover -s tests -p "test_ssh_e2e.py" -v
 в stderr, читают события из stdout и проверяют штатный выход по SIGINT
 или SIGTERM. При изменении текста сообщения обновите и тест ожидания.
 
+## Сборка библиотеки C в Ubuntu WSL2
+
+Для сборки и полного набора тестов нужны GCC, GNU Make и заголовки
+стандартной библиотеки C. Если их нет, установите в Ubuntu пакет
+`build-essential`. Запускайте команды из корня проекта в WSL.
+
+```bash
+make native
+make test-native
+python3 -B -m unittest discover -s tests -v
+```
+
+`make` без аргументов также собирает библиотеку. Цепочка сборки выглядит так:
+
+```text
+native/hids.c + native/hids.h
+           │  gcc -std=c11 -Wall -Wextra -fPIC -c
+           ▼
+      build/hids.o
+           │  gcc -shared
+           ▼
+    build/libhids.so
+```
+
+Файл `native/hids.h` объявляет функции, доступные вызывающему коду.
+`native/hids.c` содержит их определения. Make заново компилирует объектный
+файл при изменении исходника, заголовка или Makefile и затем обновляет
+библиотеку. Для полной пересборки, например после смены флагов в командной
+строке, выполните `make clean`, затем `make native`. Очистка удаляет только
+`build/hids.o` и `build/libhids.so`.
+
+Проверка из Python загружает библиотеку по абсолютному пути. Нативный тест
+сам вызывает `make native` и проверяет, что версия двоичного интерфейса
+(ABI) равна 1. Сейчас агент работает без загрузки библиотеки при запуске.
+
+```bash
+python3 - <<'PY'
+import ctypes
+from pathlib import Path
+
+lib = ctypes.CDLL(str(Path("build/libhids.so").resolve()))
+lib.hids_abi_version.argtypes = []
+lib.hids_abi_version.restype = ctypes.c_uint32
+print(lib.hids_abi_version())
+PY
+```
+
+Проверить формат ELF и экспортируемые функции можно командами
+`readelf -h build/libhids.so` и `nm -D --defined-only build/libhids.so`.
+Артефакты сборки в `build/` игнорируются Git.
+
 ## Архитектура
 
 Python управляет запуском агента, читает конфигурацию, проверяет
@@ -411,6 +462,7 @@ Python управляет запуском агента, читает конфи
 | --- | --- |
 | `hids/` | Пакет Python и обёртки для библиотек C |
 | `native/` | Исходники и заголовочные файлы C |
+| `build/` | Локальные объектные файлы и библиотеки Linux |
 | `config/` | Примеры конфигурации |
 | `tests/` | Автоматические тесты |
 | `scripts/` | Локальные сценарии демонстрации |
