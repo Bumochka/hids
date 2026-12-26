@@ -662,6 +662,45 @@ print(config.processes)
 PY
 ```
 
+## Детектор наблюдаемых процессов
+
+Передавайте полные снимки от `list_processes()` одному экземпляру
+`ProcessDetector`. При первом вызове каждое совпадение даёт событие
+`watched_process_detected` уровня `INFO`. Затем детектор сообщает только о
+парах (PID, имя), которых не было в предыдущем снимке. Изменение состояния
+процесса повторного события не вызывает. Пример для Ubuntu после `make native`
+
+```bash
+python3 -B - <<'PY'
+import json
+from subprocess import Popen
+from hids.config import ProcessesConfig
+from hids.native import list_processes
+from hids.processes.detector import ProcessDetector
+
+detector = ProcessDetector(ProcessesConfig(("sleep",)))
+detector.process(list_processes())
+with Popen(["sleep", "30"]) as child:
+    try:
+        def check():
+            return [e for e in detector.process(list_processes())
+                    if e.details["pid"] == child.pid]
+
+        event, = check()
+        print(json.dumps(event.to_dict(), ensure_ascii=False))
+        assert check() == []
+        print("OK")
+    finally:
+        child.terminate()
+PY
+```
+
+Пример выводит событие для дочернего процесса и проверяет отсутствие повтора.
+При ошибке сбора пропустите вызов детектора. Пустой снимок сбрасывает
+историю совпадений. После пропуска отдельного процесса из-за ограничений
+доступа возможен повтор события. Если между обходами PID получил другой
+процесс с тем же именем, детектор не различит их.
+
 ## Архитектура
 
 Python управляет запуском агента, читает конфигурацию, проверяет
