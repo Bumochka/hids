@@ -25,3 +25,10 @@ watch_names = ["sleep", "hids-demo"]
 # Точные привязки TCP/IPv4. Пустой список оставляет все привязки под наблюдением.
 # Пример для локальной службы: allowed_listeners = ["127.0.0.1:8080"]
 allowed_listeners = []
+
+[alerts]
+# Настройки будущего JSONL-журнала. На этапе 7.1 файл не создаётся.
+file = "/tmp/hids-logs/alerts.jsonl"
+min_severity = "INFO"
+# 0 отключает централизованное подавление повторов.
+dedup_seconds = 0

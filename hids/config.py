@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import TIMEOUT_MAX
 from typing import Any
 
+from hids.events import Severity
 from hids.ports.listeners import Tcp4Listener
 
 
@@ -183,6 +184,41 @@ def _validate_ports(section: Any) -> PortsConfig:
 
 
 @dataclass(frozen=True)
+class AlertsConfig:
+    """Settings for the optional JSON Lines alert file."""
+
+    file: Path
+    min_severity: Severity = Severity.INFO
+    dedup_seconds: int = 0
+
+    def __post_init__(self) -> None:
+        _validate_linux_path(self.file, "alerts.file")
+        if not self.file.name:
+            raise ConfigError("alerts.file должен указывать на файл")
+        if not isinstance(self.min_severity, Severity):
+            raise ConfigError("alerts.min_severity должен быть значением Severity")
+        if type(self.dedup_seconds) is not int or self.dedup_seconds < 0:
+            raise ConfigError("alerts.dedup_seconds должен быть целым числом от нуля")
+
+
+def _validate_alerts(section: Any) -> AlertsConfig:
+    if not isinstance(section, dict):
+        raise ConfigError("Ожидалась таблица [alerts]")
+    for key in section:
+        if key not in ("file", "min_severity", "dedup_seconds"):
+            raise ConfigError(f"Неизвестный параметр: alerts.{key}")
+    path = section.get("file")
+    if not isinstance(path, str) or not path.strip() or path.endswith(("/", "/.")):
+        raise ConfigError("alerts.file должен содержать путь к файлу алертов")
+    try:
+        severity = Severity(section.get("min_severity", Severity.INFO))
+    except ValueError as exc:
+        choices = ", ".join(level.value for level in Severity)
+        raise ConfigError(f"Допустимые значения alerts.min_severity: {choices}") from exc
+    return AlertsConfig(Path(path), severity, section.get("dedup_seconds", 0))
+
+
+@dataclass(frozen=True)
 class AgentConfig:
     """Validated agent settings and optional detector configuration."""
 
@@ -192,6 +228,7 @@ class AgentConfig:
     logs: LogsConfig | None = None
     processes: ProcessesConfig | None = None
     ports: PortsConfig | None = None
+    alerts: AlertsConfig | None = None
 
     def __post_init__(self) -> None:
         if self.fim is not None and not isinstance(self.fim, FimConfig):
@@ -202,6 +239,19 @@ class AgentConfig:
             raise ConfigError("Ожидался объект ProcessesConfig для секции [processes]")
         if self.ports is not None and not isinstance(self.ports, PortsConfig):
             raise ConfigError("Ожидался объект PortsConfig для секции [ports]")
+        if self.alerts is not None:
+            if not isinstance(self.alerts, AlertsConfig):
+                raise ConfigError("Ожидался объект AlertsConfig для секции [alerts]")
+            path = self.alerts.file
+            if self.logs and path == self.logs.auth_log:
+                raise ConfigError("alerts.file совпадает с logs.auth_log")
+            if self.fim:
+                if path in self.fim.files:
+                    raise ConfigError("alerts.file входит в fim.files")
+                for directory in self.fim.directories:
+                    if (path == directory or path.parent == directory
+                            or (self.fim.recursive and directory in path.parents)):
+                        raise ConfigError("alerts.file конфликтует с fim.directories")
         # bool is a subclass of int, but TOML booleans are not intervals.
         if type(self.interval_seconds) is not int or self.interval_seconds < 1:
             raise ConfigError("agent.interval_seconds должен быть целым числом больше нуля")
@@ -230,7 +280,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
 def validate_config(data: dict[str, Any]) -> AgentConfig:
     """Validate a parsed TOML document and return immutable agent settings."""
     for key in data:
-        if key not in ("agent", "fim", "logs", "processes", "ports"):
+        if key not in ("agent", "fim", "logs", "processes", "ports", "alerts"):
             raise ConfigError(f"Неизвестный ключ верхнего уровня: {key}")
 
     if "agent" not in data:
@@ -249,4 +299,5 @@ def validate_config(data: dict[str, Any]) -> AgentConfig:
     logs = _validate_logs(data["logs"]) if "logs" in data else None
     processes = _validate_processes(data["processes"]) if "processes" in data else None
     ports = _validate_ports(data["ports"]) if "ports" in data else None
-    return AgentConfig(**agent, fim=fim, logs=logs, processes=processes, ports=ports)
+    alerts = _validate_alerts(data["alerts"]) if "alerts" in data else None
+    return AgentConfig(**agent, fim=fim, logs=logs, processes=processes, ports=ports, alerts=alerts)
