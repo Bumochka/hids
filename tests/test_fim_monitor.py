@@ -35,6 +35,40 @@ class FimIntegrationTests(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
         return result
 
+    def enable_alerts(self, path):
+        with self.config.open("a", encoding="utf-8") as stream:
+            stream.write(f'[alerts]\nfile = "{path}"\nmin_severity = "HIGH"\n')
+
+    def test_alert_threshold_only_affects_jsonl(self):
+        alerts = self.root / "logs" / "alerts.jsonl"
+        self.enable_alerts(alerts)
+        self.cli("--init-baseline")
+        self.assertFalse(alerts.exists())
+        self.file.write_bytes(b"edited")
+        (self.watched / "new").touch()
+        events = [json.loads(line) for line in self.cli().stdout.splitlines()]
+        self.assertEqual([e["severity"] for e in events], ["HIGH", "LOW"])
+        self.assertEqual(json.loads(alerts.read_bytes()), events[0])
+
+    def test_alert_write_error_keeps_stdout_and_sets_exit_status(self):
+        alerts = self.root / "alerts.jsonl"
+        alerts.mkdir()
+        self.enable_alerts(alerts)
+        self.cli("--init-baseline")
+        self.file.unlink()
+        result = self.cli(expected=1)
+        self.assertIn("Ошибка записи алерта", result.stderr)
+        self.assertEqual(json.loads(result.stdout)["event_type"], "file_deleted")
+
+    def test_alert_file_cannot_replace_baseline_or_config(self):
+        original = self.config.read_bytes()
+        for path in (self.config, self.baseline):
+            with self.subTest(path=path):
+                self.config.write_bytes(original)
+                self.enable_alerts(path)
+                self.assertIn("alerts.file", self.cli("--init-baseline", expected=2).stderr)
+                self.assertFalse(self.baseline.exists())
+
     def test_cli_changes_and_unchanged_reference(self):
         other = self.watched / "b"
         other.touch()

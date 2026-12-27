@@ -42,6 +42,7 @@ class SSHAgentTests(unittest.TestCase):
             subprocess.run(["make", "native"], cwd=PROJECT, check=True, timeout=30)
         if ports:
             settings += '[ports]\nallowed_listeners = []\n'
+            settings += f'[alerts]\nfile = "{self.root}/alerts.jsonl"\ndedup_seconds = 60\n'
         if process_name:
             settings += f'[processes]\nwatch_names = ["{process_name}"]\n'
         if fim:
@@ -112,6 +113,8 @@ class SSHAgentTests(unittest.TestCase):
                 self.wait_cycle()
                 self.stop_agent(signal.SIGTERM)
                 self.assertIsNone(child.poll(), "Тестовый процесс завершился раньше времени")
+                lines = (self.root / "alerts.jsonl").read_text(encoding="utf-8").splitlines()
+                self.assertEqual([json.loads(line) for line in lines], self.events())
                 events = [e for e in self.events() if e["source"] != "ports" or
                           e["details"] == {"local_address": address, "local_port": port}]
                 self.assertCountEqual([e["source"] for e in events],

@@ -40,12 +40,16 @@ def main() -> int:
 
     logger = setup_logging(config)
     checks: dict[str, Check] = {}
+    if config.alerts is not None and config.alerts.file == Path(args.config).resolve():
+        parser.error("alerts.file совпадает с файлом конфигурации")
     if config.fim is None:
         if args.init_baseline or args.baseline is not None:
             parser.error("Для работы с эталоном нужна секция [fim]")
     else:
         path = args.baseline or Path.home() / ".local/state/hids/baseline.json"
         try:
+            if config.alerts is not None and config.alerts.file == path.resolve():
+                parser.error("alerts.file совпадает с эталоном FIM")
             if args.init_baseline:
                 count = initialize_baseline(config.fim, path)
                 logger.info("Создан эталон %s. Файлов: %d", path, count)
@@ -71,6 +75,9 @@ def main() -> int:
         logger.info("Подключён мониторинг TCP/IPv4. Разрешённых привязок: %d",
                     len(config.ports.allowed_listeners))
 
+    if config.alerts is not None:
+        logger.info("Журнал алертов: %s, порог %s, интервал дедупликации %d с",
+                    config.alerts.file, config.alerts.min_severity, config.alerts.dedup_seconds)
     runner = AgentRunner(config, checks, on_event=emit_event)
     shutdown_signal = None
 

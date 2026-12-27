@@ -27,7 +27,7 @@ watch_names = ["sleep", "hids-demo"]
 allowed_listeners = []
 
 [alerts]
-# Журнал JSON Lines. Автоматическая запись из Runner пока не подключена.
+# Журнал JSON Lines. Порог и дедупликация применяются только к файлу.
 file = "/tmp/hids-logs/alerts.jsonl"
 min_severity = "INFO"
 # 0 отключает централизованное подавление повторов.

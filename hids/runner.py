@@ -4,6 +4,7 @@ import logging
 import time
 from collections.abc import Callable, Iterable, Mapping
 
+from hids.alerts.manager import AlertManager
 from hids.config import AgentConfig
 from hids.events import SecurityEvent
 
@@ -25,6 +26,7 @@ class AgentRunner:
         self.config = config
         self.checks = dict(checks)
         self.on_event = on_event
+        self._alerts = AlertManager(config.alerts) if config.alerts is not None else None
         self._stopping = False
 
     def stop(self) -> None:
@@ -32,7 +34,7 @@ class AgentRunner:
         self._stopping = True
 
     def run_once(self) -> bool:
-        """Run one pass. Return False if any check failed."""
+        """Run one pass. Return False on a failed check or alert write."""
         success = True
         logger.debug("Начало цикла проверок")
         for name, check in self.checks.items():
@@ -58,6 +60,13 @@ class AgentRunner:
                     success = False
                     break
                 self.on_event(event)
+                if self._alerts is not None:
+                    try:
+                        self._alerts.handle(event)
+                    except OSError as exc:
+                        logger.error("Ошибка записи алерта %s в %s: %s",
+                                     event.event_type, self._alerts.path, exc)
+                        success = False
         logger.debug("Конец цикла проверок")
         return success
 
