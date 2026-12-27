@@ -2,9 +2,12 @@
 
 import tomllib
 from dataclasses import dataclass
+from ipaddress import IPv4Address
 from pathlib import Path
 from threading import TIMEOUT_MAX
 from typing import Any
+
+from hids.ports.listeners import Tcp4Listener
 
 
 class ConfigError(Exception):
@@ -136,6 +139,50 @@ def _validate_processes(section: Any) -> ProcessesConfig:
 
 
 @dataclass(frozen=True)
+class PortsConfig:
+    """Exact TCP/IPv4 bindings expected on this host."""
+
+    allowed_listeners: frozenset[Tcp4Listener] = frozenset()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.allowed_listeners, frozenset):
+            raise ConfigError("ports.allowed_listeners должен быть frozenset")
+        for item in self.allowed_listeners:
+            if (not isinstance(item, Tcp4Listener) or not isinstance(item.address, IPv4Address)
+                    or type(item.port) is not int or not 1 <= item.port <= 65535):
+                raise ConfigError("ports.allowed_listeners содержит некорректную привязку TCP/IPv4")
+
+
+def _validate_ports(section: Any) -> PortsConfig:
+    if not isinstance(section, dict):
+        raise ConfigError("Ожидалась таблица [ports]")
+    for key in section:
+        if key != "allowed_listeners":
+            raise ConfigError(f"Неизвестный параметр: ports.{key}")
+    values = section.get("allowed_listeners")
+    if not isinstance(values, list):
+        raise ConfigError("ports.allowed_listeners должен быть массивом строк IPv4:порт")
+
+    listeners = set()
+    for index, value in enumerate(values):
+        field = f"ports.allowed_listeners[{index}]"
+        if not isinstance(value, str) or value.count(":") != 1:
+            raise ConfigError(f"{field} должен быть строкой IPv4:порт")
+        host, port = value.split(":")
+        try:
+            address = IPv4Address(host)
+        except ValueError as exc:
+            raise ConfigError(f"{field} содержит некорректный IPv4-адрес") from exc
+        if not (port.isascii() and port.isdecimal() and len(port) <= 5 and 1 <= int(port) <= 65535):
+            raise ConfigError(f"{field} должен содержать порт от 1 до 65535")
+        listener = Tcp4Listener(address, int(port))
+        if listener in listeners:
+            raise ConfigError(f"{field} повторяет привязку {listener.address}:{listener.port}")
+        listeners.add(listener)
+    return PortsConfig(frozenset(listeners))
+
+
+@dataclass(frozen=True)
 class AgentConfig:
     """Validated agent settings and optional detector configuration."""
 
@@ -144,6 +191,7 @@ class AgentConfig:
     fim: FimConfig | None = None
     logs: LogsConfig | None = None
     processes: ProcessesConfig | None = None
+    ports: PortsConfig | None = None
 
     def __post_init__(self) -> None:
         if self.fim is not None and not isinstance(self.fim, FimConfig):
@@ -152,6 +200,8 @@ class AgentConfig:
             raise ConfigError("Ожидался объект LogsConfig для секции [logs]")
         if self.processes is not None and not isinstance(self.processes, ProcessesConfig):
             raise ConfigError("Ожидался объект ProcessesConfig для секции [processes]")
+        if self.ports is not None and not isinstance(self.ports, PortsConfig):
+            raise ConfigError("Ожидался объект PortsConfig для секции [ports]")
         # bool is a subclass of int, but TOML booleans are not intervals.
         if type(self.interval_seconds) is not int or self.interval_seconds < 1:
             raise ConfigError("agent.interval_seconds должен быть целым числом больше нуля")
@@ -180,7 +230,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
 def validate_config(data: dict[str, Any]) -> AgentConfig:
     """Validate a parsed TOML document and return immutable agent settings."""
     for key in data:
-        if key not in ("agent", "fim", "logs", "processes"):
+        if key not in ("agent", "fim", "logs", "processes", "ports"):
             raise ConfigError(f"Неизвестный ключ верхнего уровня: {key}")
 
     if "agent" not in data:
@@ -198,4 +248,5 @@ def validate_config(data: dict[str, Any]) -> AgentConfig:
     fim = _validate_fim(data["fim"]) if "fim" in data else None
     logs = _validate_logs(data["logs"]) if "logs" in data else None
     processes = _validate_processes(data["processes"]) if "processes" in data else None
-    return AgentConfig(**agent, fim=fim, logs=logs, processes=processes)
+    ports = _validate_ports(data["ports"]) if "ports" in data else None
+    return AgentConfig(**agent, fim=fim, logs=logs, processes=processes, ports=ports)

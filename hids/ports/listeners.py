@@ -1,10 +1,15 @@
 """Extract unique listening endpoints from a Linux TCP/IPv4 snapshot."""
 
+from __future__ import annotations
+
 from collections.abc import Iterable
 from dataclasses import dataclass
 from ipaddress import IPv4Address
 
-from hids.native import Tcp4Socket
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from hids.native import Tcp4Socket
 
 
 TCP_LISTEN = 0x0A

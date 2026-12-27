@@ -20,3 +20,8 @@ window_seconds = 60
 [processes]
 # Точные имена из /proc/<PID>/status. Перед запуском выполните make native.
 watch_names = ["sleep", "hids-demo"]
+
+[ports]
+# Точные привязки TCP/IPv4. Пустой список оставляет все привязки под наблюдением.
+# Пример для локальной службы: allowed_listeners = ["127.0.0.1:8080"]
+allowed_listeners = []
