@@ -818,7 +818,7 @@ PY
 
 ## Настройки мониторинга портов
 
-Секция `[ports]` задаёт ожидаемые привязки TCP/IPv4 для будущего детектора.
+Секция `[ports]` задаёт ожидаемые привязки TCP/IPv4 для `PortDetector`.
 На этом этапе агент только проверяет настройки. Runner пока не создаёт
 события по портам. Правила HIDS не меняют настройки брандмауэра.
 
@@ -844,6 +844,54 @@ config = validate_config(load_config("config/hids.toml"))
 print(config.ports)
 PY
 ```
+
+## Детектор неожиданных слушающих TCP-портов
+
+Передавайте полные снимки от `extract_tcp4_listeners()` одному экземпляру
+`PortDetector`. При первом вызове каждая привязка вне `allowed_listeners`
+даёт событие `unexpected_tcp_listener` уровня `MEDIUM`. В следующих снимках
+событие появляется только для новых пар адреса и порта. Закрытие порта
+проходит без события. Если после закрытия привязка появляется снова,
+детектор сообщит о ней повторно. История хранится в памяти экземпляра.
+
+При ошибке сбора пропускайте вызов `process()`. Успешный пустой снимок
+очищает историю. Изменения между двумя обходами могут остаться незамеченными.
+
+Проверка из корня проекта в Ubuntu после `make native`. Пример использует
+пустой список исключений и проверяет только события временного сокета.
+
+```bash
+python3 -B - <<'PY'
+import json
+import socket
+from hids.config import PortsConfig
+from hids.native import list_tcp4_sockets
+from hids.ports.detector import PortDetector
+from hids.ports.listeners import extract_tcp4_listeners
+
+detector = PortDetector(PortsConfig())
+
+def scan():
+    return detector.process(extract_tcp4_listeners(list_tcp4_sockets()))
+
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+    server.bind(("127.0.0.1", 0))
+    address, port = server.getsockname()
+    scan()
+    server.listen()
+
+    def matches(event):
+        return event.details == {"local_address": address, "local_port": port}
+
+    event, = filter(matches, scan())
+    print(json.dumps(event.to_dict(), ensure_ascii=False))
+    assert not any(map(matches, scan()))
+    print("OK")
+PY
+```
+
+Сокет переходит в состояние `LISTEN` после первого снимка. Ожидается одна
+строка JSON и `OK` после проверки следующего снимка.
 
 ## Архитектура
 
