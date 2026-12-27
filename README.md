@@ -145,6 +145,46 @@ grep -F 'ssh_failed_logins' "$HIDS_LAB/alerts.jsonl"
 python3 -B -m unittest discover -s tests -p 'test_simulate_ssh.py' -v
 ```
 
+## Демонстрация наблюдаемого процесса
+
+В первом терминале Ubuntu из корня проекта выполните
+
+```bash
+make native &&
+HIDS_LAB=$(python3 -B -m scripts.setup_lab) &&
+export HIDS_LAB &&
+printf 'Для второго терминала: python3 -B -m scripts.simulate_process --lab %q\n' "$HIDS_LAB" &&
+python3 -B -m hids --config "$HIDS_LAB/hids.toml" --baseline "$HIDS_LAB/baseline.json"
+```
+
+После запуска агента во втором терминале той же Ubuntu из корня проекта
+выполните напечатанную команду, начиная с `python3`. Если в оболочке уже
+задана переменная `HIDS_LAB` для этой лаборатории, достаточно команды
+
+```bash
+python3 -B -m scripts.simulate_process
+```
+
+Симулятор проверяет лабораторию и запускает дочерний Python через временную
+ссылку на текущий интерпретатор вне `watched/`. Дочерний процесс спит
+10 секунд. Параметр `--duration` принимает целое число секунд от 1 до 300.
+Выберите длительность больше интервала проверки, чтобы агент успел
+увидеть процесс. Симулятор сверяет имя с `/proc/<PID>/comm` и печатает
+имя, PID и PPID. Агент получает эти данные через `/proc/<PID>/status`.
+
+В первом терминале ожидается одно событие `watched_process_detected`
+уровня INFO с тем же PID. После завершения симулятора остановите агент
+через Ctrl+C и проверьте журнал в первом терминале.
+
+```bash
+grep -F 'watched_process_detected' "${HIDS_LAB:?}/alerts.jsonl"
+python3 -B -m unittest discover -s tests -p 'test_simulate_process.py' -v
+```
+
+При обычном завершении, Ctrl+C или SIGTERM симулятор дожидается завершения
+своего дочернего процесса и удаляет временный каталог со ссылкой.
+При принудительном SIGKILL очистка каталога не гарантируется.
+
 ## Запуск в Ubuntu WSL2
 
 Для запуска нужен Python 3.11 или новее. Из корня проекта создайте
