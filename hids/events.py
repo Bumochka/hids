@@ -8,6 +8,8 @@ from types import MappingProxyType
 
 
 class Severity(StrEnum):
+    """Declared in increasing order of severity for alert filtering."""
+
     INFO = "INFO"
     LOW = "LOW"
     MEDIUM = "MEDIUM"

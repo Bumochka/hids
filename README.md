@@ -993,12 +993,40 @@ dedup_seconds = 0
 python3 -B -m unittest discover -s tests -p 'test_alerts_config.py' -v
 ```
 
+## Фильтрация алертов по критичности
+
+`SeverityFilter(config.alerts).allows(event)` возвращает `True`, если уровень
+события равен `alerts.min_severity` или выше. Порядок задаётся объявлением
+`Severity` от `INFO` через `LOW`, `MEDIUM`, `HIGH` до `CRITICAL`.
+Сравнение строк по алфавиту дало бы неверный результат для `CRITICAL` и `HIGH`.
+
+Пример с порогом `MEDIUM` выводит `MEDIUM`, `HIGH` и `CRITICAL`. Фильтр
+не создаёт файлов и не подавляет повторные события.
+
+```bash
+python3 -B - <<'PY'
+from pathlib import Path
+from hids.alerts.filters import SeverityFilter
+from hids.config import AlertsConfig
+from hids.events import SecurityEvent, Severity
+
+config = AlertsConfig(Path("/tmp/alerts.jsonl"), min_severity=Severity.MEDIUM)
+gate = SeverityFilter(config)
+for level in Severity:
+    event = SecurityEvent(source="test", event_type="sample", severity=level, message="Проверка")
+    if gate.allows(event):
+        print(level.value)
+PY
+python3 -B -m unittest discover -s tests -p 'test_alert_filters.py' -v
+```
+
 ## Запись алертов в JSON Lines
 
 `JsonlAlertWriter(config.alerts).write(event)` дописывает одно событие
 `SecurityEvent` в UTF-8 с завершающим LF. Вызывайте его при наличии секции
-`[alerts]`. Модуль записи использует только `file`. Фильтрация и подавление
-повторов пока не подключены.
+`[alerts]`. Модуль записи использует только `file`. Для применения порога
+передавайте ему только события, прошедшие проверку `gate.allows(event)`.
+Runner пока не вызывает фильтр и модуль записи.
 
 Пример для Ubuntu WSL2 создаёт временный журнал, проверяет две записи
 и автоматически удаляет временный каталог.
