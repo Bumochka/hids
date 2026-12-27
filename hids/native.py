@@ -1,4 +1,4 @@
-"""ctypes bindings for the Linux process information API."""
+"""ctypes bindings for Linux processes and TCP/IPv4 sockets."""
 
 import ctypes
 import errno
@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 class NativeLibraryError(RuntimeError):
-    """The Linux process library could not be loaded or bound."""
+    """The native library could not be loaded or bound."""
 
 
 class ProcessInfo(ctypes.Structure):
@@ -30,6 +30,18 @@ class ProcessStatus(ctypes.Structure):
         ("uid", ctypes.c_uint32),
         ("name", ctypes.c_char * 64),
         ("state", ctypes.c_char),
+    ]
+
+
+class Tcp4Socket(ctypes.Structure):
+    """HidsTcp4Socket with ASCII address bytes and host-order numeric ports."""
+
+    _fields_ = [
+        ("local_address", ctypes.c_char * 16),
+        ("remote_address", ctypes.c_char * 16),
+        ("local_port", ctypes.c_uint16),
+        ("remote_port", ctypes.c_uint16),
+        ("state", ctypes.c_uint8),
     ]
 
 
@@ -117,3 +129,36 @@ def list_processes() -> list[ProcessStatus]:
             lib.hids_free_processes(items)
     result.sort(key=lambda info: info.pid)
     return result
+
+
+@cache
+def _tcp4_scan():
+    """Resolve the TCP symbol only when socket monitoring is requested."""
+    try:
+        scan = _load_library().hids_list_tcp4_sockets
+    except (OSError, AttributeError, RuntimeError) as exc:
+        raise NativeLibraryError(f"Ошибка libhids.so: {exc}") from exc
+    scan.argtypes = [
+        ctypes.POINTER(Tcp4Socket),
+        ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    scan.restype = ctypes.c_int
+    return scan
+
+
+def list_tcp4_sockets() -> list[Tcp4Socket]:
+    """Read all TCP/IPv4 states in procfs order into a Python-owned buffer."""
+    scan = _tcp4_scan()
+    capacity = 256
+    count = ctypes.c_size_t()
+    while True:
+        items = (Tcp4Socket * capacity)()
+        status = scan(items, capacity, ctypes.byref(count))
+        if status == errno.ENOSPC:
+            capacity = max(capacity * 2, count.value)
+            continue
+        if status != 0:
+            raise OSError(status, os.strerror(status), "/proc/net/tcp")
+        # ctypes views keep their backing array alive after this function returns.
+        return items[:count.value]

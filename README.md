@@ -752,6 +752,38 @@ python3 -B -m unittest discover -s tests -p 'test_native_tcp.py' -v
 Ядро рекомендует `tcp_diag` для новых реализаций. В учебном модуле используем
 procfs для практики разбора текстовых полей и работы с порядком байтов.
 
+## TCP/IPv4 через Python и ctypes
+
+`list_tcp4_sockets()` возвращает список структур `Tcp4Socket` в порядке
+чтения `/proc/net/tcp`. Адреса хранятся как ASCII-байты, порты и состояние
+доступны как целые числа. Повторно менять порядок байтов не требуется.
+Пример создаёт временный сокет на локальном интерфейсе Ubuntu и выводит
+его данные после закрытия сокета.
+
+```bash
+make native
+python3 -B - <<'PY'
+import socket
+from hids.native import list_tcp4_sockets
+
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    port = server.getsockname()[1]
+    snapshot = list_tcp4_sockets()
+
+for row in snapshot:
+    if row.local_address == b"127.0.0.1" and row.local_port == port:
+        print(row.local_address.decode("ascii"), row.local_port, f"{row.state:02X}")
+PY
+```
+
+Для слушающего сокета ожидается состояние `0A`. Python выделяет буфер на
+256 записей. При `ENOSPC` обёртка увеличивает его и повторяет обход целиком.
+Возвращённые структуры удерживают массив в памяти. Ручной вызов `free()`
+не требуется. Ошибка загрузки библиотеки вызывает `NativeLibraryError`,
+ошибка чтения таблицы вызывает `OSError` с путём `/proc/net/tcp`.
+
 ## Архитектура
 
 Python управляет запуском агента, читает конфигурацию, проверяет

@@ -5,19 +5,12 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from hids.native import Tcp4Socket, list_tcp4_sockets
 
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-class Tcp4Socket(ctypes.Structure):
-    _fields_ = [
-        ("local_address", ctypes.c_char * 16),
-        ("remote_address", ctypes.c_char * 16),
-        ("local_port", ctypes.c_uint16),
-        ("remote_port", ctypes.c_uint16),
-        ("state", ctypes.c_uint8),
-    ]
 
 
 class NativeTcpTests(unittest.TestCase):
@@ -34,13 +27,53 @@ class NativeTcpTests(unittest.TestCase):
         ]
         cls.scan.restype = ctypes.c_int
 
+    def test_tcp4_layout(self):
+        self.assertEqual(ctypes.sizeof(Tcp4Socket), 38)
+        self.assertEqual(ctypes.alignment(Tcp4Socket), 2)
+        self.assertEqual(Tcp4Socket.local_address.offset, 0)
+        self.assertEqual(Tcp4Socket.remote_address.offset, 16)
+        self.assertEqual(Tcp4Socket.local_port.offset, 32)
+        self.assertEqual(Tcp4Socket.remote_port.offset, 34)
+        self.assertEqual(Tcp4Socket.state.offset, 36)
+
+    @patch("hids.native._tcp4_scan")
+    def test_empty_snapshot(self, bind):
+        bind.return_value.return_value = 0
+        self.assertEqual(list_tcp4_sockets(), [])
+
+    @patch("hids.native._tcp4_scan")
+    def test_retry_discards_partial_snapshot(self, bind):
+        capacities = []
+
+        def scan(items, capacity, count):
+            output = ctypes.cast(count, ctypes.POINTER(ctypes.c_size_t))
+            capacities.append(capacity)
+            if len(capacities) == 1:
+                items[0].local_port = 123
+                output[0] = capacity * 3
+                return errno.ENOSPC
+            items[0].local_port = 8080
+            output[0] = 1
+            return 0
+
+        bind.return_value.side_effect = scan
+        item, = list_tcp4_sockets()
+        self.assertGreaterEqual(capacities[1], capacities[0] * 3)
+        self.assertEqual(item.local_port, 8080)
+
+    @patch("hids.native._tcp4_scan")
+    def test_scan_error_reports_path(self, bind):
+        bind.return_value.return_value = errno.EACCES
+        with self.assertRaises(PermissionError) as error:
+            list_tcp4_sockets()
+        self.assertEqual(error.exception.filename, "/proc/net/tcp")
+
     def test_address_and_port_order(self):
         local, remote = ("0100007F", "010200C0") if sys.byteorder == "little" else (
             "7F000001", "C0000201"
         )
         line = f"  12: {local}:1F90 {remote}:01BB 01 00000000:00000000\n"
         info = Tcp4Socket()
-        self.assertEqual(ctypes.sizeof(info), 38)
         self.assertEqual(self.parse(line.encode(), ctypes.byref(info)), 0)
         self.assertEqual((info.local_address, info.local_port), (b"127.0.0.1", 8080))
         self.assertEqual((info.remote_address, info.remote_port), (b"192.0.2.1", 443))
@@ -91,3 +124,9 @@ class NativeTcpTests(unittest.TestCase):
                 for s in items[:count.value]}
         self.assertIn((b"127.0.0.1", port, b"0.0.0.0", 0, 10), rows)
         self.assertIn((b"127.0.0.1", port, b"127.0.0.1", client.getsockname()[1], 1), rows)
+
+        snapshot = list_tcp4_sockets()
+        matches = {(s.remote_address, s.remote_port, s.state) for s in snapshot
+                   if s.local_address == b"127.0.0.1" and s.local_port == port}
+        self.assertIn((b"0.0.0.0", 0, 10), matches)
+        self.assertIn((b"127.0.0.1", client.getsockname()[1], 1), matches)
