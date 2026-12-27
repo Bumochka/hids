@@ -43,4 +43,19 @@ int hids_list_pids(int32_t *pids, size_t capacity, size_t *count);
 int hids_list_processes(HidsProcessStatus **out, size_t *count);
 void hids_free_processes(HidsProcessStatus *processes);
 
+typedef struct {
+    char local_address[16];
+    char remote_address[16];
+    uint16_t local_port;
+    uint16_t remote_port;
+    uint8_t state;
+} HidsTcp4Socket;
+
+/* Parse the first four fields of a /proc/net/tcp row. Leave out unchanged on error. */
+int hids_parse_tcp4_line(const char *line, HidsTcp4Socket *out);
+
+/* Caller owns the array. On ENOSPC, count includes rows beyond capacity.
+ * NULL with zero capacity is valid for counting. Other errors invalidate the scan. */
+int hids_list_tcp4_sockets(HidsTcp4Socket *items, size_t capacity, size_t *count);
+
 #endif
