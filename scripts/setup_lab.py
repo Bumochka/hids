@@ -14,6 +14,9 @@ from hids.native import NativeLibraryError, list_tcp4_sockets
 from hids.ports.listeners import extract_tcp4_listeners
 
 
+FIM_ORIGINALS = {"settings.conf": b"debug=false\n", "users.txt": b"alice\nbob\n"}
+
+
 def create_lab(parent: Path = Path("/tmp")) -> Path:
     """Keep the lab after success. Remove only this new directory on setup failure."""
     listeners = extract_tcp4_listeners(list_tcp4_sockets())
@@ -22,8 +25,8 @@ def create_lab(parent: Path = Path("/tmp")) -> Path:
     try:
         watched = root / "watched"
         watched.mkdir()
-        (watched / "settings.conf").write_text("debug=false\n", encoding="utf-8")
-        (watched / "users.txt").write_text("alice\nbob\n", encoding="utf-8")
+        for name, data in FIM_ORIGINALS.items():
+            (watched / name).write_bytes(data)
         auth_log = root / "auth.log"
         auth_log.touch(mode=0o600)
 
