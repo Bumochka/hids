@@ -1,20 +1,44 @@
 """Create a fresh demonstration workspace for the four HIDS monitors."""
 
 import argparse
+import hashlib
 import json
+import os
 import shutil
+import stat
 import sys
 from pathlib import Path
 from tempfile import mkdtemp
 
-from hids.config import ConfigError, load_config, validate_config
+from hids.config import AgentConfig, ConfigError, FimConfig, load_config, validate_config
 from hids.fim.monitor import initialize_baseline
-from hids.fim.storage import BaselineError
+from hids.fim.storage import BaselineError, load_baseline
 from hids.native import NativeLibraryError, list_tcp4_sockets
 from hids.ports.listeners import extract_tcp4_listeners
 
 
 FIM_ORIGINALS = {"settings.conf": b"debug=false\n", "users.txt": b"alice\nbob\n"}
+
+
+def load_lab(root: Path) -> AgentConfig:
+    """Verify the generated configuration and baseline even after a FIM demo."""
+    if not root.name.startswith("hids-") or root.resolve() != root:
+        raise ValueError("Укажите абсолютный путь к лаборатории scripts.setup_lab без ссылок")
+    info = root.stat()
+    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError("Ожидался принадлежащий вам каталог лаборатории с правами 0700")
+    config_path = root / "hids.toml"
+    if not stat.S_ISREG(config_path.lstat().st_mode):
+        raise ValueError("Ожидался обычный файл hids.toml")
+    config = validate_config(load_config(config_path))
+    watched = root / "watched"
+    if config.fim != FimConfig(directories=(watched,)):
+        raise ValueError("Конфигурация FIM не соответствует лаборатории")
+    expected = {watched / name: hashlib.sha256(data).hexdigest()
+                for name, data in FIM_ORIGINALS.items()}
+    if load_baseline(root / "baseline.json").hashes != expected:
+        raise ValueError("Эталон не соответствует исходным файлам лаборатории")
+    return config
 
 
 def create_lab(parent: Path = Path("/tmp")) -> Path:

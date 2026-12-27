@@ -1,40 +1,19 @@
 """Trigger the three FIM changes in a fresh scripts.setup_lab workspace."""
 
 import argparse
-import hashlib
 import os
 import stat
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from hids.config import ConfigError, FimConfig, load_config, validate_config
-from hids.fim.storage import load_baseline
-from scripts.setup_lab import FIM_ORIGINALS
-
-
-def _check_lab(root: Path) -> None:
-    if not root.name.startswith("hids-") or root.resolve() != root:
-        raise ValueError("Укажите абсолютный путь к лаборатории scripts.setup_lab без ссылок")
-    info = root.stat()
-    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
-        raise ValueError("Ожидался принадлежащий вам каталог лаборатории с правами 0700")
-    config_path = root / "hids.toml"
-    if not stat.S_ISREG(config_path.lstat().st_mode):
-        raise ValueError("Ожидался обычный файл hids.toml")
-    config = validate_config(load_config(config_path))
-    watched = root / "watched"
-    if config.fim != FimConfig(directories=(watched,)):
-        raise ValueError("Конфигурация FIM не соответствует лаборатории")
-    expected = {watched / name: hashlib.sha256(data).hexdigest()
-                for name, data in FIM_ORIGINALS.items()}
-    if load_baseline(root / "baseline.json").hashes != expected:
-        raise ValueError("Эталон не соответствует исходным файлам лаборатории")
+from hids.config import ConfigError
+from scripts.setup_lab import FIM_ORIGINALS, load_lab
 
 
 def simulate_fim(root: Path) -> None:
     """Validate all inputs before changing only the three fixed lab names."""
-    _check_lab(root)
+    load_lab(root)
     directory = os.open(root / "watched", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         if set(os.listdir(directory)) != set(FIM_ORIGINALS):
