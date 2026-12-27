@@ -784,6 +784,38 @@ PY
 не требуется. Ошибка загрузки библиотеки вызывает `NativeLibraryError`,
 ошибка чтения таблицы вызывает `OSError` с путём `/proc/net/tcp`.
 
+## Слушающие TCP/IPv4-сокеты
+
+`extract_tcp4_listeners(snapshot)` выбирает записи с состоянием `LISTEN`
+(`0x0A`) и возвращает `frozenset[Tcp4Listener]`. Каждая пара из локального
+IPv4-адреса и порта встречается один раз. Установленные соединения на этом же
+порту не учитываются. Результат независим от исходного буфера `ctypes`.
+
+Для проверки в WSL из корня проекта выполните
+
+```bash
+make native
+python3 -B - <<'PY'
+import socket
+from hids.native import list_tcp4_sockets
+from hids.ports.listeners import extract_tcp4_listeners
+
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    print("Тестовый порт", server.getsockname()[1])
+    listeners = extract_tcp4_listeners(list_tcp4_sockets())
+    for item in sorted(listeners):
+        print(f"{item.address}:{item.port}")
+PY
+```
+
+`127.0.0.1` означает привязку к локальному интерфейсу обратной петли.
+`0.0.0.0` означает привязку ко всем локальным IPv4-адресам в текущем сетевом
+пространстве имён. По одной привязке нельзя установить доступность порта
+из внешней сети. В WSL2 на неё также влияют сетевой режим и правила
+брандмауэра. Runner пока не вызывает фильтр.
+
 ## Архитектура
 
 Python управляет запуском агента, читает конфигурацию, проверяет

@@ -4,10 +4,12 @@ import socket
 import subprocess
 import sys
 import unittest
+from ipaddress import IPv4Address
 from pathlib import Path
 from unittest.mock import patch
 
 from hids.native import Tcp4Socket, list_tcp4_sockets
+from hids.ports.listeners import Tcp4Listener, extract_tcp4_listeners
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,3 +132,20 @@ class NativeTcpTests(unittest.TestCase):
                    if s.local_address == b"127.0.0.1" and s.local_port == port}
         self.assertIn((b"0.0.0.0", 0, 10), matches)
         self.assertIn((b"127.0.0.1", client.getsockname()[1], 1), matches)
+
+    def test_listener_disappears_while_connection_remains(self):
+        server = self.enterContext(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        server.settimeout(3)
+        address, port = server.getsockname()
+        endpoint = Tcp4Listener(IPv4Address(address), port)
+        client = self.enterContext(socket.create_connection((address, port), timeout=3))
+        self.enterContext(server.accept()[0])
+        self.assertIn(endpoint, extract_tcp4_listeners(list_tcp4_sockets()))
+
+        server.close()
+        snapshot = list_tcp4_sockets()
+        self.assertTrue(any(s.local_port == port and s.remote_port == client.getsockname()[1]
+                            and s.state == 1 for s in snapshot))
+        self.assertNotIn(endpoint, extract_tcp4_listeners(snapshot))
