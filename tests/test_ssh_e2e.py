@@ -3,6 +3,7 @@
 import json
 import select
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -30,15 +31,18 @@ class SSHAgentTests(unittest.TestCase):
         self.target = self.root / "settings.conf"
         self.baseline = self.root / "baseline.json"
 
-    def start_agent(self, *, fim=False, process_name=None):
+    def start_agent(self, *, fim=False, process_name=None, ports=False):
         config = self.root / "hids.toml"
         settings = (
             '[agent]\ninterval_seconds = 1\nlog_level = "DEBUG"\n'
             f'[logs]\nauth_log = "{self.log}"\nthreshold = 3\nwindow_seconds = 60\n'
         )
         command = [sys.executable, "-B", "-m", "hids", "--config", str(config)]
-        if process_name:
+        if process_name or ports:
             subprocess.run(["make", "native"], cwd=PROJECT, check=True, timeout=30)
+        if ports:
+            settings += '[ports]\nallowed_listeners = []\n'
+        if process_name:
             settings += f'[processes]\nwatch_names = ["{process_name}"]\n'
         if fim:
             self.target.write_bytes(b"original")
@@ -55,7 +59,8 @@ class SSHAgentTests(unittest.TestCase):
             ))
         self.addCleanup(self.kill_if_running)
         self.assertIn("Начато наблюдение", self.wait_cycle())
-        self.assertEqual(self.events(), [])
+        # Existing listeners in the host namespace may produce first-scan events.
+        self.assertEqual([e for e in self.events() if not ports or e["source"] != "ports"], [])
 
     def kill_if_running(self):
         if self.agent.poll() is None:
@@ -93,7 +98,11 @@ class SSHAgentTests(unittest.TestCase):
     def test_all_monitors_across_cycles(self):
         command = self.root / self.root.name
         command.symlink_to(sys.executable)
-        self.start_agent(fim=True, process_name=command.name)
+        server = self.enterContext(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+        server.bind(("127.0.0.1", 0))
+        address, port = server.getsockname()
+        self.start_agent(fim=True, process_name=command.name, ports=True)
+        server.listen()
         with subprocess.Popen([command, "-I", "-S", "-c", "import time; time.sleep(30)"]) as child:
             try:
                 self.target.write_bytes(b"changed")
@@ -103,8 +112,10 @@ class SSHAgentTests(unittest.TestCase):
                 self.wait_cycle()
                 self.stop_agent(signal.SIGTERM)
                 self.assertIsNone(child.poll(), "Тестовый процесс завершился раньше времени")
-                events = self.events()
-                self.assertCountEqual([e["source"] for e in events], ["fim", "logs", "processes"])
+                events = [e for e in self.events() if e["source"] != "ports" or
+                          e["details"] == {"local_address": address, "local_port": port}]
+                self.assertCountEqual([e["source"] for e in events],
+                                      ["fim", "logs", "processes", "ports"])
                 process = next(e for e in events if e["source"] == "processes")
                 self.assertEqual(process["details"]["pid"], child.pid)
             finally:
