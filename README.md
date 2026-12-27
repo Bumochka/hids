@@ -967,8 +967,8 @@ python3 -m unittest discover -s tests -v
 ## Настройки алертов
 
 Секция `[alerts]` необязательна. Без неё `config.alerts` равен `None`.
-На этапе 7.1 агент только проверяет настройки. События по-прежнему идут
-в stdout, служебные сообщения в stderr. Файл и каталоги не создаются.
+CLI проверяет настройки и выводит события в stdout, служебные сообщения
+в stderr. Запись алертов из Runner пока не подключена.
 
 ```toml
 [alerts]
@@ -979,7 +979,7 @@ dedup_seconds = 0
 
 | Параметр | Назначение |
 | --- | --- |
-| `file` | Обязательный абсолютный путь Linux к будущему журналу JSON Lines |
+| `file` | Обязательный абсолютный путь Linux к журналу JSON Lines |
 | `min_severity` | Минимальная критичность для журнала. По умолчанию `INFO`. Также допустимы `LOW`, `MEDIUM`, `HIGH`, `CRITICAL` |
 | `dedup_seconds` | Целое число секунд подавления повторных алертов. По умолчанию 0, подавление отключено |
 
@@ -992,6 +992,57 @@ dedup_seconds = 0
 ```bash
 python3 -B -m unittest discover -s tests -p 'test_alerts_config.py' -v
 ```
+
+## Запись алертов в JSON Lines
+
+`JsonlAlertWriter(config.alerts).write(event)` дописывает одно событие
+`SecurityEvent` в UTF-8 с завершающим LF. Вызывайте его при наличии секции
+`[alerts]`. Модуль записи использует только `file`. Фильтрация и подавление
+повторов пока не подключены.
+
+Пример для Ubuntu WSL2 создаёт временный журнал, проверяет две записи
+и автоматически удаляет временный каталог.
+
+```bash
+python3 -B - <<'PY'
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from hids.alerts.writer import JsonlAlertWriter
+from hids.config import AlertsConfig
+from hids.events import SecurityEvent, Severity
+
+with TemporaryDirectory() as lab:
+    path = Path(lab) / "logs" / "alerts.jsonl"
+    writer = JsonlAlertWriter(AlertsConfig(path))
+    for port in (8080, 9090):
+        writer.write(SecurityEvent(
+            source="ports", event_type="unexpected_tcp_listener",
+            severity=Severity.MEDIUM, message="Тестовое событие",
+            details={"local_address": "127.0.0.1", "local_port": port},
+        ))
+    with path.open(encoding="utf-8") as stream:
+        rows = [json.loads(line) for line in stream]
+    assert [row["details"]["local_port"] for row in rows] == [8080, 9090]
+    print(oct(path.stat().st_mode & 0o777), len(rows))
+PY
+python3 -B -m unittest discover -s tests -p 'test_alert_writer.py' -v
+```
+
+Для журнала используйте доверенный каталог в файловой системе Ubuntu.
+При первой записи недостающие каталоги создаются с режимом `0700`, файл
+с `0600` с учётом umask. При каждом вызове модуль заново открывает путь
+без перехода по символическим ссылкам. Он принимает только обычный файл
+с одной жёсткой ссылкой, владельцем с эффективным UID агента и правами
+`0600`. Права существующих файлов и каталогов не меняются.
+
+При конфликте блокировки `flock` вызов сразу выдаёт `BlockingIOError`.
+Другие ошибки файловой системы передаются вызывающему коду как `OSError`.
+Если запись прервалась после части строки, проверьте журнал вручную.
+Модуль отклоняет дозапись, когда в конце непустого файла нет LF.
+Содержимое старых JSON-объектов не проверяется. Запись без `fsync` не
+гарантирует сохранность последних событий при внезапном отключении питания.
 
 ## Служебные сообщения
 
