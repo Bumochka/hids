@@ -1,7 +1,6 @@
 """Run the agent in the foreground with python -m hids."""
 
 import argparse
-import json
 import signal
 import sys
 from contextlib import ExitStack
@@ -20,7 +19,8 @@ from hids.runner import AgentRunner, Check
 
 
 def emit_event(event: SecurityEvent) -> None:
-    print(json.dumps(event.to_dict(), ensure_ascii=False), flush=True)
+    sys.stdout.buffer.write(event.to_json_line())
+    sys.stdout.buffer.flush()
 
 
 def main() -> int:

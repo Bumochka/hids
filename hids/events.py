@@ -1,5 +1,6 @@
 """Shared security events emitted by HIDS detectors."""
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -46,6 +47,12 @@ class SecurityEvent:
             if type(value) not in (str, int, bool):
                 raise TypeError(f"details[{key!r}] допускает только str, int или bool")
         object.__setattr__(self, "details", MappingProxyType(snapshot))
+
+    def to_json_line(self) -> bytes:
+        """Encode a single UTF-8 record for stdout and the alert journal."""
+        text = json.dumps(self.to_dict(), ensure_ascii=False, allow_nan=False)
+        # Escape surrogateescape code points from Linux paths as JSON \uXXXX.
+        return (text + "\n").encode("utf-8", errors="backslashreplace")
 
     def to_dict(self) -> dict[str, object]:
         """Return a detached, JSON-compatible representation."""

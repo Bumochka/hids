@@ -2,7 +2,6 @@
 
 import errno
 import fcntl
-import json
 import os
 import stat
 from contextlib import ExitStack
@@ -38,8 +37,7 @@ class JsonlAlertWriter:
         self.path = config.file
 
     def write(self, event: SecurityEvent) -> None:
-        text = json.dumps(event.to_dict(), ensure_ascii=False, allow_nan=False)
-        data = (text + "\n").encode("utf-8", errors="backslashreplace")
+        data = event.to_json_line()
         flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY
         with ExitStack() as stack:
             parent = _open_parent(self.path, stack)

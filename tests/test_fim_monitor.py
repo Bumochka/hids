@@ -1,4 +1,5 @@
 import json
+import os
 import select
 import subprocess
 import sys
@@ -24,20 +25,38 @@ class FimIntegrationTests(unittest.TestCase):
         )
         self.baseline = self.root / "state" / "baseline.json"
 
-    def cli(self, mode="--once", expected=0):
+    def cli(self, mode="--once", expected=0, *, raw=False):
         result = subprocess.run(
             [sys.executable, "-B", "-m", "hids", "--config", self.config,
              "--baseline", self.baseline, mode],
             cwd=Path(__file__).resolve().parents[1],
-            text=True, capture_output=True, timeout=5,
+            text=not raw, capture_output=True, timeout=5,
         )
         self.assertEqual(result.returncode, expected, result.stderr)
-        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn(b"Traceback" if raw else "Traceback", result.stderr)
         return result
 
     def enable_alerts(self, path):
         with self.config.open("a", encoding="utf-8") as stream:
             stream.write(f'[alerts]\nfile = "{path}"\nmin_severity = "HIGH"\n')
+
+    def test_cli_preserves_non_utf8_filename_in_utf8_json_lines(self):
+        alerts = self.root / "alerts.jsonl"
+        self.enable_alerts(alerts)
+        name = "отчёт-".encode("utf-8") + b"\xff.txt"
+        target = self.watched / os.fsdecode(name)
+        target.touch()
+        self.cli("--init-baseline")
+        target.unlink()
+
+        result = self.cli(raw=True)
+        line = result.stdout.decode("utf-8")
+        self.assertIn("отчёт-", line)
+        self.assertTrue(line.endswith("\n"))
+        event = json.loads(line)
+        self.assertEqual(event["event_type"], "file_deleted")
+        self.assertEqual(os.fsencode(event["details"]["path"]), os.fsencode(target))
+        self.assertEqual(result.stdout, alerts.read_bytes())
 
     def test_alert_threshold_only_affects_jsonl(self):
         alerts = self.root / "logs" / "alerts.jsonl"
